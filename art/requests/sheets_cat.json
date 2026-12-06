@@ -1,0 +1,64 @@
+{
+  "requests": [
+    {
+      "prompt": "A four-frame talking animation sprite sheet of The character from Picture 1, same outfit, same colors, same size and same standing position in every panel. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Strong readable facial expressions, the face is the focus. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. She faces the viewer directly in all four panels, head turned slightly toward the camera, eyes looking straight at the viewer, and only her face changes: panel 1 mouth closed in a soft smile with relaxed eyebrows; panel 2 mouth a small open oval with eyebrows slightly raised and eyes a little wider; panel 3 mouth wide open and round with eyebrows raised high and eyes big and sparkling; panel 4 mouth wide open oval with one eyebrow a touch higher and bright shining eyes. Her body, head and hair stay in exactly the same position in all four panels.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F2c4af316-5b70-48b3-a4cf-fa989414652c.jpg?x-oss-credential=STS.Na3QLCyvAcd5BM3jN5Nrx1TY3%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T084253Z&x-oss-expires=1001&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6KGGvb3lKlg1KbeQGuCjk5gQv1U3pHy0Tz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOP72hEIKAJLL8QE3kmnNR8%2BNs%2Fo4ekwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirMgw3T4jq11RvBNo2qeE44LUOfjbM%2FZgXUUlWHBcXI2uZq54dytFipjD1mC8G1MmoDg50POW77AJNPx3Ae0agAEo4XAwvXYYJvczeVH%2BiqyBGObP5q90xWjhM9hnqjt6fM3tAXSSL1QctiJiIZSrHpPYDX7tTRTUdtV7khQZK54TULWtuWWqFiJ8P27VvYTSVY8KtpAndhwwL7qQ8Hf66j7JgXQNpvznXlkMFMs0eXY6fclKWq67rhVyr3M3%2BCjCoSAA&x-oss-signature=3ce391449a8edf34b7bb63046d4070473f4f454bd2a5d8d538236f410eb75722&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelcat_talk"
+    },
+    {
+      "prompt": "A three-frame animation sprite sheet of The character from Picture 1, same outfit, same colors, same size and same standing position in every panel. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Strong readable facial expressions, the face is the focus. Laid out as a single row of three equal square panels, read left to right. Panel 1: she stands still with her chin lifted slightly and her eyes glancing upward. Panel 2: she tilts her head further back to look at the sky, eyes rolled upward with sparkles in them, mouth a small round shape, cheeks more rosy. Panel 3: she keeps looking upward with both hands raised slightly in wonder and a tiny delighted smile. Identical character, identical outfit, identical size and identical standing position in all three panels, only the head, eyes, mouth and hands change.",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F2c4af316-5b70-48b3-a4cf-fa989414652c.jpg?x-oss-credential=STS.Na3QLCyvAcd5BM3jN5Nrx1TY3%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T084253Z&x-oss-expires=1001&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6KGGvb3lKlg1KbeQGuCjk5gQv1U3pHy0Tz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOP72hEIKAJLL8QE3kmnNR8%2BNs%2Fo4ekwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirMgw3T4jq11RvBNo2qeE44LUOfjbM%2FZgXUUlWHBcXI2uZq54dytFipjD1mC8G1MmoDg50POW77AJNPx3Ae0agAEo4XAwvXYYJvczeVH%2BiqyBGObP5q90xWjhM9hnqjt6fM3tAXSSL1QctiJiIZSrHpPYDX7tTRTUdtV7khQZK54TULWtuWWqFiJ8P27VvYTSVY8KtpAndhwwL7qQ8Hf66j7JgXQNpvznXlkMFMs0eXY6fclKWq67rhVyr3M3%2BCjCoSAA&x-oss-signature=3ce391449a8edf34b7bb63046d4070473f4f454bd2a5d8d538236f410eb75722&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelcat_lookup"
+    },
+    {
+      "prompt": "A four-frame waving animation sprite sheet of The character from Picture 1, same outfit, same colors, same size and same standing position in every panel. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Strong readable facial expressions, the face is the focus. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. Panel 1: she raises one hand beside her head with the palm facing out, both eyes open, big cheerful smile. Panel 2: the raised hand swings slightly to the side, one eye winking shut, head tilted, smile unchanged. Panel 3: the raised hand swings back toward the centre, both eyes open with sparkling highlights, cheeks rosy. Panel 4: the hand returns to the starting pose, head still tilted, sweet closed-eye smile. Identical character, identical outfit, identical size and identical standing position in all four panels.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F2c4af316-5b70-48b3-a4cf-fa989414652c.jpg?x-oss-credential=STS.Na3QLCyvAcd5BM3jN5Nrx1TY3%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T084253Z&x-oss-expires=1001&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6KGGvb3lKlg1KbeQGuCjk5gQv1U3pHy0Tz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOP72hEIKAJLL8QE3kmnNR8%2BNs%2Fo4ekwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirMgw3T4jq11RvBNo2qeE44LUOfjbM%2FZgXUUlWHBcXI2uZq54dytFipjD1mC8G1MmoDg50POW77AJNPx3Ae0agAEo4XAwvXYYJvczeVH%2BiqyBGObP5q90xWjhM9hnqjt6fM3tAXSSL1QctiJiIZSrHpPYDX7tTRTUdtV7khQZK54TULWtuWWqFiJ8P27VvYTSVY8KtpAndhwwL7qQ8Hf66j7JgXQNpvznXlkMFMs0eXY6fclKWq67rhVyr3M3%2BCjCoSAA&x-oss-signature=3ce391449a8edf34b7bb63046d4070473f4f454bd2a5d8d538236f410eb75722&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelcat_wave"
+    },
+    {
+      "prompt": "A four-frame playful animation sprite sheet of The character from Picture 1, same outfit, same colors, same size and same standing position in every panel. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Strong readable facial expressions, the face is the focus. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. Panel 1: she bounces on her toes with her arms flung out and a big open grin. Panel 2: she lands with knees bent, arms down, a cheeky smirk and one eyebrow raised. Panel 3: she hops with both arms up, eyes squeezed shut in delight, open laughing smile. Panel 4: she settles into a stance with one hand on her hip and the other lifted, a teasing wink. Identical character, identical outfit, identical size and identical standing position in all four panels.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F2c4af316-5b70-48b3-a4cf-fa989414652c.jpg?x-oss-credential=STS.Na3QLCyvAcd5BM3jN5Nrx1TY3%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T084253Z&x-oss-expires=1001&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6KGGvb3lKlg1KbeQGuCjk5gQv1U3pHy0Tz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOP72hEIKAJLL8QE3kmnNR8%2BNs%2Fo4ekwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirMgw3T4jq11RvBNo2qeE44LUOfjbM%2FZgXUUlWHBcXI2uZq54dytFipjD1mC8G1MmoDg50POW77AJNPx3Ae0agAEo4XAwvXYYJvczeVH%2BiqyBGObP5q90xWjhM9hnqjt6fM3tAXSSL1QctiJiIZSrHpPYDX7tTRTUdtV7khQZK54TULWtuWWqFiJ8P27VvYTSVY8KtpAndhwwL7qQ8Hf66j7JgXQNpvznXlkMFMs0eXY6fclKWq67rhVyr3M3%2BCjCoSAA&x-oss-signature=3ce391449a8edf34b7bb63046d4070473f4f454bd2a5d8d538236f410eb75722&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelcat_play"
+    },
+    {
+      "prompt": "A four-frame calm idle animation sprite sheet of the character from Picture 1. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. Panel 1: she stands still and relaxed, arms hanging loosely at her sides, eyes softly half-lidded, small content closed-mouth smile. Panel 2: the same pose with her eyes a little more open and her shoulders lifted slightly, a slow quiet breath. Panel 3: the same pose with her eyes gently closed in a slow blink and her chin dipped a tiny bit. Panel 4: the same pose with her eyes open again and a tiny sweet smile. Identical character, identical outfit, identical size and identical standing position in all four panels; only a very subtle breathing and blinking changes, nothing else moves. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F2c4af316-5b70-48b3-a4cf-fa989414652c.jpg?x-oss-credential=STS.Na3QLCyvAcd5BM3jN5Nrx1TY3%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T084253Z&x-oss-expires=1001&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6KGGvb3lKlg1KbeQGuCjk5gQv1U3pHy0Tz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOP72hEIKAJLL8QE3kmnNR8%2BNs%2Fo4ekwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirMgw3T4jq11RvBNo2qeE44LUOfjbM%2FZgXUUlWHBcXI2uZq54dytFipjD1mC8G1MmoDg50POW77AJNPx3Ae0agAEo4XAwvXYYJvczeVH%2BiqyBGObP5q90xWjhM9hnqjt6fM3tAXSSL1QctiJiIZSrHpPYDX7tTRTUdtV7khQZK54TULWtuWWqFiJ8P27VvYTSVY8KtpAndhwwL7qQ8Hf66j7JgXQNpvznXlkMFMs0eXY6fclKWq67rhVyr3M3%2BCjCoSAA&x-oss-signature=3ce391449a8edf34b7bb63046d4070473f4f454bd2a5d8d538236f410eb75722&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelcat_stand"
+    }
+  ]
+}

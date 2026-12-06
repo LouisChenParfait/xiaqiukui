@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>团团 · 桌宠</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:260px;height:300px}
+  svg{width:260px;height:300px;display:block;filter:drop-shadow(0 6px 12px rgba(0,0,0,.35))}
+  #bubble{position:absolute;top:-6px;left:50%;transform:translateX(-50%);max-width:250px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border-radius:14px;font-size:14px;
+    line-height:1.5;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.18);
+    opacity:0;transition:opacity .25s;pointer-events:none}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);
+    border:8px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  .blink{animation:blink 4.5s infinite;transform-origin:center}
+  .breath{animation:breath 3.2s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.08)}}
+  @keyframes breath{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-3px) scaleY(1.02)}}
+  .talk #mouth{animation:talk .18s infinite alternate}
+  @keyframes talk{from{transform:scaleY(.7)}to{transform:scaleY(1.6)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <svg viewBox="0 0 200 240" xmlns="http://www.w3.org/2000/svg">
+    <g class="breath">
+      <ellipse cx="100" cy="196" rx="58" ry="32" fill="#EDE6D8"/>
+      <path d="M44 186 Q40 220 72 224 L128 224 Q160 220 156 186 Z" fill="#E3DACA"/>
+      <ellipse cx="100" cy="118" rx="72" ry="68" fill="#F5F0E6"/>
+      <path d="M96 50 Q104 34 118 40 Q108 44 106 56" fill="#F5F0E6"/>
+      <ellipse cx="62" cy="140" rx="11" ry="6" fill="#E8A9A0" opacity="0.55"/>
+      <ellipse cx="138" cy="140" rx="11" ry="6" fill="#E8A9A0" opacity="0.55"/>
+      <g class="blink">
+        <ellipse id="eyeL" cx="75" cy="112" rx="8" ry="10" fill="#3A3330"/>
+        <ellipse id="eyeR" cx="125" cy="112" rx="8" ry="10" fill="#3A3330"/>
+      </g>
+      <path id="mouth" d="M92 138 Q100 144 108 138" fill="none" stroke="#8A6B60"
+            stroke-width="2.5" stroke-linecap="round"/>
+      <path id="brow" d="M64 94 Q75 90 86 94 M114 94 Q125 90 136 94" fill="none"
+            stroke="#B8A898" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+    </g>
+  </svg>
+</div>
+<script>
+(function(){
+  var bubble=document.getElementById('bubble'),stage=document.getElementById('stage');
+  var L=document.getElementById('eyeL'),R=document.getElementById('eyeR'),
+      M=document.getElementById('mouth'),B=document.getElementById('brow'),timer=null;
+
+  function face(mode){
+    L.setAttribute('ry',10);R.setAttribute('ry',10);L.setAttribute('rx',8);R.setAttribute('rx',8);
+    M.setAttribute('d','M92 138 Q100 144 108 138');
+    B.setAttribute('d','M64 94 Q75 90 86 94 M114 94 Q125 90 136 94');
+    stage.classList.remove('talk');
+    if(mode==='gpu_hot'){L.setAttribute('ry',3);R.setAttribute('ry',3);M.setAttribute('d','M92 137 Q100 150 108 137');}
+    if(mode==='git_commit'){L.setAttribute('rx',6);R.setAttribute('rx',10);B.setAttribute('d','M64 90 Q75 86 86 96 M114 96 Q125 86 136 90');}
+    if(mode==='back_online'){L.setAttribute('ry',13);R.setAttribute('ry',13);M.setAttribute('d','M92 137 Q100 152 108 137');}
+    if(mode==='naughty'){L.setAttribute('ry',4);R.setAttribute('ry',4);M.setAttribute('d','M88 136 Q100 150 112 136');}
+  }
+
+  window.petSay=function(text,kind){
+    bubble.textContent=text||'……';bubble.className='bubble show';face(kind||'');
+    stage.classList.add('talk');
+    clearTimeout(timer);
+    timer=setTimeout(function(){bubble.className='bubble';stage.classList.remove('talk');},5200);
+  };
+
+  // 本地演示：无后端时点按钮也能看
+  window.petDemo=function(){window.petSay('唔……那个大东西又在呼呼喘气了。','gpu_hot');};
+
+  // 连 Python 桥接层（可选）
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){
+      try{var d=JSON.parse(e.data);window.petSay(d.text,d.kind);}catch(err){}
+    };
+  }catch(err){}
+})();
+</script>
+</body>
+</html>

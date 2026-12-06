@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌宠 · 立绘版</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:340px;height:440px}
+  #art{width:340px;height:434px;display:block;object-fit:contain;object-position:bottom center;
+    filter:drop-shadow(2px 5px 8px rgba(0,0,0,.22))}
+  #bubble{position:absolute;top:2px;left:50%;transform:translateX(-50%) rotate(-1deg);max-width:270px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border:2.5px solid #2B2622;border-radius:16px 14px 18px 12px;
+    font-size:14px;line-height:1.5;text-align:center;box-shadow:3px 4px 0 rgba(43,38,34,.2);
+    opacity:0;transition:opacity .25s;pointer-events:none}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-10px;left:50%;transform:translateX(-50%);
+    border:9px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  #fx{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+  .breath{animation:breath 3.4s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes breath{0%,100%{transform:translateY(0) rotate(-.5deg)}50%{transform:translateY(-4px) rotate(.5deg)}}
+  .shake{animation:shake .5s ease-in-out}
+  @keyframes shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-4deg)}75%{transform:rotate(4deg)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <img id="art" src="assets/doodle/idle.png" alt="团团">
+  <svg id="fx" viewBox="0 0 340 440" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+<script>
+(function(){
+  var bubble=document.getElementById('bubble'),art=document.getElementById('art');
+  var fx=document.getElementById('fx'),NS='http://www.w3.org/2000/svg';
+  function el(tag,attrs){var n=document.createElementNS(NS,tag);for(var k in attrs)n.setAttribute(k,attrs[k]);return n;}
+  function clearFx(){while(fx.firstChild)fx.removeChild(fx.firstChild);}
+  function drop(x,y){fx.appendChild(el('path',{d:'M'+x+' '+(y-7)+' Q'+(x+4)+' '+(y+2)+' '+x+' '+(y+6)+' Q'+(x-4)+' '+(y+2)+' '+x+' '+(y-7)+' Z',fill:'#85B7EB',stroke:'#2B2622','stroke-width':1.6}));}
+  function sparkle(x,y){fx.appendChild(el('path',{d:'M'+x+' '+(y-9)+' L'+(x+2)+' '+(y-2)+' L'+(x+9)+' '+y+' L'+(x+2)+' '+(y+2)+' L'+x+' '+(y+9)+' L'+(x-2)+' '+(y+2)+' L'+(x-9)+' '+y+' L'+(x-2)+' '+(y-2)+' Z',fill:'#EF9F27'}));}
+  function zzz(){var t=el('text',{x:262,y:118,'font-size':22,fill:'#6B6259','font-family':'sans-serif','font-weight':'bold'});t.textContent='z';fx.appendChild(t);
+    var t2=el('text',{x:280,y:92,'font-size':15,fill:'#6B6259','font-family':'sans-serif'});t2.textContent='z';fx.appendChild(t2);}
+  function hearts(){for(var i=0;i<3;i++){var x=170+i*22;fx.appendChild(el('path',{d:'M'+x+' 130 Q'+(x+8)+' 118 '+(x+16)+' 130 Q'+(x+8)+' 142 '+x+' 130 Z',fill:'#D4537E',opacity:.85}));}}
+
+  function react(kind){
+    clearFx();
+    art.classList.remove('shake');void art.offsetWidth;
+    if(kind==='gpu_hot'){drop(272,150);drop(288,172);art.classList.add('shake');}
+    if(kind==='git_commit'){zzz();}
+    if(kind==='back_online'){sparkle(268,120);sparkle(90,160);hearts();}
+    if(kind==='naughty'){sparkle(280,140);}
+    if(kind==='idle_long'){zzz();}
+  }
+  var timer=null;
+  window.petSay=function(text,kind){
+    bubble.textContent=text||'……';bubble.className='bubble show';react(kind||'');
+    clearTimeout(timer);
+    timer=setTimeout(function(){bubble.className='bubble';clearFx();},5200);
+  };
+  window.petDemo=function(){window.petSay('嗐！又鼓捣什么呢？','gpu_hot');};
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){try{var d=JSON.parse(e.data);window.petSay(d.text,d.kind);}catch(err){}};
+  }catch(err){}
+})();
+</script>
+</body>
+</html>

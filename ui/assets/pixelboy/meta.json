@@ -1,0 +1,45 @@
+{
+  "anims": {
+    "play": {
+      "dir": "play",
+      "fps": 6,
+      "loop": true,
+      "frames": 4,
+      "w": 250,
+      "h": 331
+    },
+    "lookup": {
+      "dir": "lookup",
+      "fps": 3,
+      "loop": false,
+      "frames": 3,
+      "w": 211,
+      "h": 327
+    },
+    "talk": {
+      "dir": "talk",
+      "fps": 8,
+      "loop": true,
+      "frames": 4,
+      "w": 190,
+      "h": 326
+    },
+    "wave": {
+      "dir": "wave",
+      "fps": 7,
+      "loop": true,
+      "frames": 4,
+      "w": 230,
+      "h": 332
+    },
+    "stand": {
+      "dir": "stand",
+      "fps": 4,
+      "loop": true,
+      "frames": 4,
+      "w": 192,
+      "h": 329
+    }
+  },
+  "portrait": "portrait.png"
+}

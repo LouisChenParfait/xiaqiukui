@@ -1,0 +1,52 @@
+{
+  "requests": [
+    {
+      "prompt": "A four-frame animation sprite sheet of The character from Picture 1. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. Panel 1: she bounces on her toes, arms swinging out, one foot lifted. Panel 2: she lands with knees bent, arms down. Panel 3: she hops up with both arms raised and her hair bouncing. Panel 4: she comes back down into a cheerful bounce with a grin. Identical character, identical outfit, identical size and identical standing position in all four panels, only the pose changes.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F62fd7ac9-7caa-4855-8bc6-f8b8f8b60828.jpg?x-oss-credential=STS.NbPNcgzRybDiLk5GpmTnPdjvW%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T080438Z&x-oss-expires=1496&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6HlBdnTl41Y1YaCTk2Eo3A4WOF8i6%2FdtTz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOOb%2BhEI2AILL2NlTlsggvzeMf7rgZkwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirNh6%2FaiYMMdgJYXKaW0iAQwr83ogjt9puPSkup6m9ndUhEyqvdGPZGIhVGc5LE4fJQm81KaWMVTHTvx3Ae0agAFpFscTtDEwTvnXITGnWc8UA%2F305sod5w1GfRwznu1tgn1bLle0vX5SUCjHFDfhxD2Hkfzyby23YXbFyWN4S%2F37v9Roc4%2B9Hdy1r2TQ6PvLVaIfoRUGOc9IeVm0fJA%2BMrlH5hBrwvdMpfmPCx44URt8OXIEVAhCJwriPc6ev5HQnCAA&x-oss-signature=76ee17dc2c455e5614be960513bd0ceaff318be0777119cd8a14f87ac4a79d2e&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelkid_play"
+    },
+    {
+      "prompt": "A three-frame animation sprite sheet of The character from Picture 1. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Laid out as a single row of three equal square panels, read left to right. Panel 1: she stands still with her arms at her sides and a neutral sweet face. Panel 2: she tilts her head up to look at the sky, eyes wide and curious, mouth a small round shape. Panel 3: she keeps looking upward with her hands slightly raised in wonder and a tiny smile. Identical character, identical outfit, identical size and identical standing position in all three panels, only the head and arms change.",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F62fd7ac9-7caa-4855-8bc6-f8b8f8b60828.jpg?x-oss-credential=STS.NbPNcgzRybDiLk5GpmTnPdjvW%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T080438Z&x-oss-expires=1496&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6HlBdnTl41Y1YaCTk2Eo3A4WOF8i6%2FdtTz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOOb%2BhEI2AILL2NlTlsggvzeMf7rgZkwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirNh6%2FaiYMMdgJYXKaW0iAQwr83ogjt9puPSkup6m9ndUhEyqvdGPZGIhVGc5LE4fJQm81KaWMVTHTvx3Ae0agAFpFscTtDEwTvnXITGnWc8UA%2F305sod5w1GfRwznu1tgn1bLle0vX5SUCjHFDfhxD2Hkfzyby23YXbFyWN4S%2F37v9Roc4%2B9Hdy1r2TQ6PvLVaIfoRUGOc9IeVm0fJA%2BMrlH5hBrwvdMpfmPCx44URt8OXIEVAhCJwriPc6ev5HQnCAA&x-oss-signature=76ee17dc2c455e5614be960513bd0ceaff318be0777119cd8a14f87ac4a79d2e&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelkid_lookup"
+    },
+    {
+      "prompt": "A four-frame talking animation sprite sheet of The character from Picture 1. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. She faces the viewer directly in all four panels, head turned slightly toward the camera, eyes looking straight at the viewer, and only her mouth changes: panel 1 mouth closed in a gentle smile, panel 2 mouth a small open oval, panel 3 mouth wide open and round, panel 4 mouth a small open oval again. Her body, head and hair stay in exactly the same position in all four panels.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F62fd7ac9-7caa-4855-8bc6-f8b8f8b60828.jpg?x-oss-credential=STS.NbPNcgzRybDiLk5GpmTnPdjvW%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T080438Z&x-oss-expires=1496&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6HlBdnTl41Y1YaCTk2Eo3A4WOF8i6%2FdtTz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOOb%2BhEI2AILL2NlTlsggvzeMf7rgZkwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirNh6%2FaiYMMdgJYXKaW0iAQwr83ogjt9puPSkup6m9ndUhEyqvdGPZGIhVGc5LE4fJQm81KaWMVTHTvx3Ae0agAFpFscTtDEwTvnXITGnWc8UA%2F305sod5w1GfRwznu1tgn1bLle0vX5SUCjHFDfhxD2Hkfzyby23YXbFyWN4S%2F37v9Roc4%2B9Hdy1r2TQ6PvLVaIfoRUGOc9IeVm0fJA%2BMrlH5hBrwvdMpfmPCx44URt8OXIEVAhCJwriPc6ev5HQnCAA&x-oss-signature=76ee17dc2c455e5614be960513bd0ceaff318be0777119cd8a14f87ac4a79d2e&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelkid_talk"
+    },
+    {
+      "prompt": "A four-frame waving animation sprite sheet of The character from Picture 1. 1990s SNES style 16-bit pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background filling every panel, each panel a clean square containing only the character, no captions or panel borders anywhere in the image. Laid out as a 2x2 grid of four equal square panels, read left to right then top to bottom. Panel 1: she raises one hand beside her head with the palm facing out. Panel 2: the raised hand swings slightly to the side. Panel 3: the raised hand swings back toward the centre. Panel 4: the hand returns to the starting pose. She tilts her head a little and smiles sweetly as if showing off, and her body bounces slightly. Identical character, identical outfit, identical size and identical standing position in all four panels.",
+      "aspect_ratio": "2:1",
+      "area": "2K",
+      "reference_images": [
+        {
+          "url": "https://matrix-internal-cn.oss-cn-shanghai.aliyuncs.com/user_file_upload_tmp%2F2026-12-06%2F62fd7ac9-7caa-4855-8bc6-f8b8f8b60828.jpg?x-oss-credential=STS.NbPNcgzRybDiLk5GpmTnPdjvW%2F20261206%2Fcn-shanghai%2Foss%2Faliyun_v4_request&x-oss-date=20261206T080438Z&x-oss-expires=1496&x-oss-security-token=CAIShgN1q6Ft5B2yfSjIr6HlBdnTl41Y1YaCTk2Eo3A4WOF8i6%2FdtTz2IHhMe3JhAOEcsv4ymmlW7%2F4flpx6U4dyQ0nGYdRt8pdHrh2nc4vMvZOo8KcdmoKmQ23WUkGqgpKOOb%2BhEI2AILL2NlTlsggvzeMf7rgZkwD3X6eSgLtLM%2F41PGDhHxckaf5SIgx90rx4UVLaKfeqNDPzn2PUFzAGkwFgiGR5m8%2Fdq4%2FmnXi4tlDhzfIPrIncO4Wta9IWXK1ySNCoxud7BMGjuWxyk0Ebqfkr0fUdomia4YDAWgFrjk%2FYY7aOwLpGNxRkY6U2IalAocXnmOdw0u6pzNyvlE0cZLAPD36CGtn%2BmZOZAqyoOt8wbqn8IXfKyNyCLNys7g4tMXhBbgoSI4p7IHMoWEZwEGCDIKK3ZpsL9v8kn8NvuYFBMvodpz2AlbLirNh6%2FaiYMMdgJYXKaW0iAQwr83ogjt9puPSkup6m9ndUhEyqvdGPZGIhVGc5LE4fJQm81KaWMVTHTvx3Ae0agAFpFscTtDEwTvnXITGnWc8UA%2F305sod5w1GfRwznu1tgn1bLle0vX5SUCjHFDfhxD2Hkfzyby23YXbFyWN4S%2F37v9Roc4%2B9Hdy1r2TQ6PvLVaIfoRUGOc9IeVm0fJA%2BMrlH5hBrwvdMpfmPCx44URt8OXIEVAhCJwriPc6ev5HQnCAA&x-oss-signature=76ee17dc2c455e5614be960513bd0ceaff318be0777119cd8a14f87ac4a79d2e&x-oss-signature-version=OSS4-HMAC-SHA256",
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "output_file": "pixelkid_wave"
+    }
+  ]
+}

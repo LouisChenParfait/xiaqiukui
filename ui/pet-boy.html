@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌宠 · 大眼小正太（五官可动）</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:340px;height:450px}
+  #art,#face{position:absolute;left:20px;top:28px;width:300px;height:422px}
+  #art{display:block;object-fit:contain;object-position:bottom center;
+    filter:drop-shadow(2px 6px 9px rgba(0,0,0,.18))}
+  #face{pointer-events:none}
+  .layer{position:absolute;transform-origin:50% 50%;transition:transform .18s ease;will-change:transform}
+  .layer img{display:block;width:100%;height:100%}
+  .anim{width:100%;height:100%;transform-origin:50% 50%}
+  .blink{animation:blink 5.2s infinite}
+  @keyframes blink{0%,90%,94%,100%{transform:scaleY(1)}92%{transform:scaleY(.06)}}
+  .talk{animation:talk .26s ease-in-out infinite alternate}
+  @keyframes talk{from{transform:scale(.88,.6) rotate(-3deg)}to{transform:scale(1.08,1.28) rotate(3deg)}}
+  .breath{animation:breath 3.6s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes breath{0%,100%{transform:translateY(0) rotate(-.4deg)}50%{transform:translateY(-4px) rotate(.4deg)}}
+  .shake{animation:shake .5s ease-in-out}
+  @keyframes shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-4deg)}75%{transform:rotate(4deg)}}
+  #bubble{position:absolute;top:2px;left:50%;transform:translateX(-50%) rotate(-1deg);max-width:270px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border:2.5px solid #2B2622;border-radius:16px 14px 18px 12px;
+    font-size:14px;line-height:1.5;text-align:center;box-shadow:3px 4px 0 rgba(43,38,34,.2);
+    opacity:0;transition:opacity .25s;pointer-events:none}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-10px;left:50%;transform:translateX(-50%);
+    border:9px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  #fx{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <img id="art" class="breath" src="assets/boy/layers/base.png" alt="小正太">
+  <div id="face"></div>
+  <svg id="fx" viewBox="0 0 340 450" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+<script>
+(function(){
+  // 原图 1091×1535 → 显示 300×422；五官裁切框来自 meta.json
+  var S=300/1091;
+  var META={
+    brow_L:{x:242,y:417,w:177,h:91}, brow_R:{x:564,y:402,w:237,h:97},
+    eye_L:{x:245,y:513,w:201,h:205}, eye_R:{x:572,y:508,w:241,h:205},
+    mouth:{x:462,y:718,w:77,h:89}
+  };
+  var face=document.getElementById('face'),layers={};
+  Object.keys(META).forEach(function(k){
+    var m=META[k], d=document.createElement('div'); d.className='layer';
+    d.style.left=(m.x*S)+'px'; d.style.top=(m.y*S)+'px';
+    d.style.width=(m.w*S)+'px'; d.style.height=(m.h*S)+'px';
+    var a=document.createElement('div'); a.className='anim'+(k.indexOf('eye')===0?' blink':'');
+    var img=document.createElement('img'); img.src='assets/boy/layers/'+k+'.png'; img.alt='';
+    a.appendChild(img); d.appendChild(a); face.appendChild(d);
+    layers[k]={root:d,anim:a};
+  });
+
+  var bubble=document.getElementById('bubble'),art=document.getElementById('art');
+  var fx=document.getElementById('fx'),NS='http://www.w3.org/2000/svg';
+  function el(tag,attrs){var n=document.createElementNS(NS,tag);for(var k in attrs)n.setAttribute(k,attrs[k]);return n;}
+  function clearFx(){while(fx.firstChild)fx.removeChild(fx.firstChild);}
+  function drop(x,y){fx.appendChild(el('path',{d:'M'+x+' '+(y-7)+' Q'+(x+4)+' '+(y+2)+' '+x+' '+(y+6)+' Q'+(x-4)+' '+(y+2)+' '+x+' '+(y-7)+' Z',fill:'#85B7EB',stroke:'#2B2622','stroke-width':1.6}));}
+  function sparkle(x,y){fx.appendChild(el('path',{d:'M'+x+' '+(y-9)+' L'+(x+2)+' '+(y-2)+' L'+(x+9)+' '+y+' L'+(x+2)+' '+(y+2)+' L'+x+' '+(y+9)+' L'+(x-2)+' '+(y+2)+' L'+(x-9)+' '+y+' L'+(x-2)+' '+(y+2)+' Z',fill:'#EF9F27'}));}
+  function zzz(){var t=el('text',{x:255,y:105,'font-size':22,fill:'#6B6259','font-family':'sans-serif','font-weight':'bold'});t.textContent='z';fx.appendChild(t);
+    var t2=el('text',{x:275,y:80,'font-size':15,fill:'#6B6259','font-family':'sans-serif'});t2.textContent='z';fx.appendChild(t2);}
+  function mark(txt,x,y,size){var t=el('text',{x:x,y:y,'font-size':size||24,fill:'#3A3330','font-family':'sans-serif','font-weight':'bold'});t.textContent=txt;fx.appendChild(t);}
+  function cheeks(){fx.appendChild(el('ellipse',{cx:104,cy:208,rx:16,ry:8,fill:'#F4C0D1',opacity:.55}));
+    fx.appendChild(el('ellipse',{cx:236,cy:208,rx:16,ry:8,fill:'#F4C0D1',opacity:.55}));}
+  function hearts(){for(var i=0;i<3;i++){var x=168+i*20;fx.appendChild(el('path',{d:'M'+x+' 122 Q'+(x+7)+' 112 '+(x+14)+' 122 Q'+(x+7)+' 134 '+x+' 122 Z',fill:'#D4537E',opacity:.85}));}}
+
+  function setFace(kind){
+    kind = (kind==='gpu_hot'||kind==='git_commit'||kind==='back_online'||kind==='naughty'||kind==='idle_long') ? kind : 'speak';
+    // 复位
+    Object.keys(layers).forEach(function(k){layers[k].root.style.transform='';layers[k].anim.className='anim'+(k.indexOf('eye')===0?' blink':'');});
+    if(kind==='gpu_hot'){
+      layers.brow_L.root.style.transform='translateY(3px) rotate(-9deg)';
+      layers.brow_R.root.style.transform='translateY(3px) rotate(9deg)';
+      layers.eye_L.root.style.transform='scaleY(.6)'; layers.eye_R.root.style.transform='scaleY(.6)';
+      layers.mouth.root.style.transform='scale(.8,.7)';
+      layers.eye_L.anim.className='anim'; layers.eye_R.anim.className='anim';
+    }
+    if(kind==='git_commit'){
+      layers.brow_R.root.style.transform='translateY(-8px) rotate(-8deg)';
+      layers.eye_L.root.style.transform='scale(1.06)'; layers.mouth.root.style.transform='scaleY(1.18)';
+    }
+    if(kind==='back_online'){
+      layers.brow_L.root.style.transform='translateY(-8px)'; layers.brow_R.root.style.transform='translateY(-8px)';
+      layers.eye_L.root.style.transform='scale(1.16)'; layers.eye_R.root.style.transform='scale(1.16)';
+      layers.mouth.root.style.transform='scale(1.08,1.35)';
+    }
+    if(kind==='naughty'){
+      layers.brow_R.root.style.transform='translateY(-8px) rotate(8deg)';
+      layers.eye_R.root.style.transform='scaleY(.07)';
+      layers.eye_R.anim.className='anim';
+      layers.mouth.root.style.transform='skewX(-8deg) scaleY(1.1)';
+    }
+    if(kind==='idle_long'){
+      layers.brow_L.root.style.transform='translateY(5px)'; layers.brow_R.root.style.transform='translateY(5px)';
+      layers.eye_L.root.style.transform='scaleY(.06)'; layers.eye_R.root.style.transform='scaleY(.06)';
+      layers.eye_L.anim.className='anim'; layers.eye_R.anim.className='anim';
+      layers.mouth.root.style.transform='scale(.7,.55)';
+    }
+    if(kind==='speak'||kind==='agent_say'){
+      layers.mouth.anim.className='anim talk';
+      layers.brow_L.root.style.transform='translateY(-3px)';
+      layers.brow_R.root.style.transform='translateY(-2px)';
+    }
+  }
+
+  function react(kind){
+    clearFx(); art.className='breath'; void art.offsetWidth;
+    setFace(kind);
+    if(kind==='gpu_hot'){drop(268,138);drop(282,160);cheeks();art.className='shake';}
+    if(kind==='git_commit'){mark('?',250,132,26);}
+    if(kind==='back_online'){sparkle(266,112);sparkle(82,145);hearts();}
+    if(kind==='naughty'){sparkle(274,130);cheeks();}
+    if(kind==='idle_long'){zzz();}
+  }
+  // 实时说话：逐帧驱动嘴型（比固定 talk 动画更像在说话）
+  var speaking=false, mouthTimer=null;
+  function pulseMouth(){
+    layers.mouth.anim.className='anim talk';
+    clearTimeout(mouthTimer);
+    mouthTimer=setTimeout(function(){layers.mouth.anim.className='anim';},170);
+  }
+  function speakStart(kind){
+    speaking=true;
+    clearFx(); setFace(kind);
+    layers.eye_L.root.style.transform='scaleY(.9)'; layers.eye_R.root.style.transform='scaleY(.9)';
+  }
+  function speakFrame(p){
+    if(!speaking) speakStart('speak');
+    pulseMouth();
+    // 嘴型只驱动动画；气泡文字由服务端 /events 推的完整文本更新，避免逐帧拼接污染
+    bubble.className='show';
+  }
+  function speakEnd(){
+    speaking=false; clearTimeout(mouthTimer);
+    layers.mouth.anim.className='anim';
+    clearTimeout(window._petBubbleTimer);
+    window._petBubbleTimer=setTimeout(function(){bubble.className='';clearFx();art.className='breath';setFace('');},2600);
+  }
+  window.petSay=function(text,kind){
+    // 事件气泡模式（无逐帧语音时）：固定 talk 动画几秒
+    if(speaking){
+      // 说话中：只更新气泡文字，不打断嘴型动画
+      if(text){bubble.textContent=text;}
+      return;
+    }
+    bubble.textContent=text||'……';bubble.className='show';react(kind||'');
+    clearTimeout(window._petBubbleTimer);
+    window._petBubbleTimer=setTimeout(function(){bubble.className='';clearFx();art.className='breath';setFace('');},5200);
+  };
+  window.petDemo=function(){window.petSay('咦？……刚才那个大东西又响啦。','gpu_hot');};
+  window.petSpeakDemo=function(){window.petSay('唔……我说点什么呢……','speak');};
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){try{var d=JSON.parse(e.data);window.petSay(d.text,d.kind);}catch(err){}};
+  }catch(err){}
+  // 实时说话通道：逐帧驱动嘴型
+  try{
+    var ss=new EventSource('http://127.0.0.1:8999/speak');
+    ss.onmessage=function(e){
+      try{
+        var d=JSON.parse(e.data);
+        if(d.state==='start'){speakStart(d.kind);}
+        else if(d.state==='frame'){speakFrame(d.p);}
+        else if(d.state==='end'){speakEnd();}
+      }catch(err){}
+    };
+  }catch(err){}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌宠角色选择</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:#f6f3ee; color:#33302c;
+         font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#8a8177; font-size:13px; margin-bottom:20px; }
+  .card { background:#fff; border-radius:14px; padding:16px; margin-bottom:16px;
+         box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  h2 { font-size:14px; margin:0 0 10px; color:#6b6259; letter-spacing:1px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .item { border:2px solid #eee7dd; border-radius:12px; padding:10px 12px; cursor:pointer;
+          background:#fffdfa; min-width:150px; transition:.15s; }
+  .item:hover { border-color:#d8c9b4; }
+  .item.on { border-color:#e08b6a; background:#fff5ef; }
+  .item .t { font-weight:600; font-size:14px; }
+  .item .d { font-size:11px; color:#9a9188; margin-top:3px; line-height:1.5; }
+  .item.off { opacity:.45; cursor:not-allowed; }
+  .presets .item { min-width:190px; }
+  .preview { display:flex; gap:20px; align-items:center; }
+  #stage { width:170px; height:220px; background:#fbf7f1; border-radius:12px;
+           display:flex; align-items:flex-end; justify-content:center;
+           image-rendering: pixelated; border:1px solid #eee7dd; }
+  #stage img { image-rendering: pixelated; max-width:100%; max-height:100%; }
+  .meta { font-size:13px; line-height:1.9; }
+  .meta b { font-size:16px; }
+  .bar { margin-top:14px; display:flex; gap:10px; align-items:center; }
+  button { border:0; border-radius:10px; padding:10px 18px; font-size:14px;
+           cursor:pointer; background:#e08b6a; color:#fff; font-weight:600; }
+  button.ghost { background:#efe8df; color:#6b6259; }
+  #msg { font-size:13px; color:#6b6259; margin-left:8px; }
+  audio { display:none; }
+</style>
+</head>
+<body>
+<h1>挑一个你喜欢的桌宠</h1>
+<div class="sub">形象 × 性格 × 音色，三样随便搭。换完立刻生效，不用重启桌宠。</div>
+
+<div class="card">
+  <h2>推荐搭配</h2>
+  <div class="row presets" id="presets"></div>
+</div>
+
+<div class="card preview">
+  <div id="stage"><img id="preview" alt=""></div>
+  <div class="meta">
+    <div><b id="pname">—</b> <span id="ptitle"></span></div>
+    <div id="pmeta">—</div>
+    <div id="pdesc"></div>
+    <div class="bar">
+      <button id="apply">应用</button>
+      <button class="ghost" id="previewVoice">试听音色</button>
+      <span id="msg"></span>
+    </div>
+  </div>
+</div>
+
+<div class="card"><h2>形象</h2><div class="row" id="sprites"></div></div>
+<div class="card"><h2>性格</h2><div class="row" id="personas"></div></div>
+<div class="card"><h2>音色</h2><div class="row" id="voices"></div></div>
+
+<audio id="au"></audio>
+<script>
+var CAT = null, pick = {sprite:"", persona:"", voice:"", character:""};
+var animTimer = null, animIdx = 0, animName = "talk";
+
+function el(id){ return document.getElementById(id); }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+
+function spriteDir(id){ return "/assets/" + id; }
+
+function animFrames(spriteId, name){
+  // 精灵表的帧数在 meta.json 里；这里按常见值猜，猜不到就用 1 帧
+  return {talk:4, play:4, wave:4, stand:4, lookup:3}[name] || 1;
+}
+
+function showFrame(){
+  if(!pick.sprite) return;
+  var n = animFrames(pick.sprite, animName);
+  var i = animIdx % n;
+  el("preview").src = spriteDir(pick.sprite) + "/" + animName + "/" + i + ".png";
+}
+
+function startAnim(){
+  if(animTimer) clearInterval(animTimer);
+  animTimer = setInterval(function(){ animIdx++; showFrame(); }, 140);
+}
+
+function paint(){
+  var c = CAT;
+  el("presets").innerHTML = c.characters.map(function(x){
+    return "<div class=\"item" + (x.id===pick.character?" on":"") + "\" data-c=\"" + esc(x.id) + "\">" +
+      "<div class=\"t\">" + esc(x.name) + "</div>" +
+      "<div class=\"d\">" + esc(x.title) + " · " + esc(x.desc) + "</div></div>";
+  }).join("");
+  el("sprites").innerHTML = c.sprites.map(function(x){
+    return "<div class=\"item" + (x.id===pick.sprite?" on":"") + (x.ready?"":" off") +
+      "\" data-s=\"" + esc(x.id) + "\">" +
+      "<div class=\"t\">" + esc(x.name) + "</div>" +
+      "<div class=\"d\">" + esc(x.desc) + (x.ready?"":"（素材还没生成）") + "</div></div>";
+  }).join("");
+  el("personas").innerHTML = c.personas.map(function(x){
+    return "<div class=\"item" + (x.id===pick.persona?" on":"") + "\" data-p=\"" + esc(x.id) + "\">" +
+      "<div class=\"t\">" + esc(x.name) + "</div>" +
+      "<div class=\"d\">" + esc(x.desc) + "…</div></div>";
+  }).join("");
+  el("voices").innerHTML = c.voices.map(function(x){
+    return "<div class=\"item" + (x.id===pick.voice?" on":"") + (x.ready?"":" off") +
+      "\" data-v=\"" + esc(x.id) + "\">" +
+      "<div class=\"t\">" + esc(x.name) + "</div>" +
+      "<div class=\"d\">" + esc(x.desc) + (x.ready?"":"（文件缺失）") + "</div></div>";
+  }).join("");
+  var cur = c.current || {};
+  el("pname").textContent = c.characters.filter(function(x){return x.id===pick.character;})
+      .map(function(x){return x.name;})[0] || pick.sprite;
+  el("ptitle").textContent = cur.title || "";
+  el("pmeta").textContent = "形象 " + pick.sprite + "　性格 " + pick.persona + "　音色 " + pick.voice;
+  el("pdesc").textContent = cur.desc || "";
+  showFrame();
+}
+
+function bind(){
+  document.querySelectorAll("[data-c]").forEach(function(n){
+    n.onclick = function(){
+      var x = CAT.characters.filter(function(y){return y.id===n.getAttribute("data-c");})[0];
+      if(!x) return;
+      pick.character = x.id; pick.sprite = x.sprite; pick.persona = x.persona; pick.voice = x.voice;
+      paint();
+    };
+  });
+  document.querySelectorAll("[data-s]").forEach(function(n){
+    n.onclick = function(){
+      if(n.classList.contains("off")) return;
+      pick.sprite = n.getAttribute("data-s"); animIdx = 0; paint();
+    };
+  });
+  document.querySelectorAll("[data-p]").forEach(function(n){
+    n.onclick = function(){ pick.persona = n.getAttribute("data-p"); paint(); };
+  });
+  document.querySelectorAll("[data-v]").forEach(function(n){
+    n.onclick = function(){
+      if(n.classList.contains("off")) return;
+      pick.voice = n.getAttribute("data-v"); paint();
+    };
+  });
+}
+
+function load(){
+  fetch("/characters").then(function(r){ return r.json(); }).then(function(c){
+    CAT = c;
+    var cur = c.current || {};
+    pick.character = cur.character || "tuan";
+    pick.sprite = cur.sprite || "pixelkid";
+    pick.persona = cur.persona || "tuan";
+    pick.voice = cur.voice || "huihui";
+    paint(); bind(); startAnim();
+  });
+}
+
+el("apply").onclick = function(){
+  el("msg").textContent = "应用中…";
+  fetch("/character", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({sprite:pick.sprite, persona:pick.persona, voice:pick.voice,
+                         character:pick.character})})
+  .then(function(r){ return r.json(); })
+  .then(function(o){
+    if(o && o.ok){ el("msg").textContent = "已换上（人设/音色要重建会话，1 秒左右生效）"; }
+    else { el("msg").textContent = "失败：" + JSON.stringify(o); }
+  }).catch(function(e){ el("msg").textContent = "失败：" + e; });
+};
+
+el("previewVoice").onclick = function(){
+  var au = el("au");
+  au.src = "/voice/" + encodeURIComponent(pick.voice);
+  au.play().catch(function(){ el("msg").textContent = "这个音色试听失败"; });
+};
+
+load();
+</script>
+</body>
+</html>

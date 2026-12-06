@@ -1,0 +1,30 @@
+# Haru 桌宠原型 —— Python 依赖
+#
+# 安装（Python 3.10+，建议 3.12）：
+#   python -m venv .venv
+#   .venv\Scripts\activate          # Windows
+#   source .venv/bin/activate       # Linux/macOS
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128   # CUDA 版（N 卡）
+#   pip install -r requirements.txt
+#
+# CPU 用户把上面那条 torch 换成普通 `pip install torch` 即可（会很慢，仅能验证链路）。
+# 国内可用镜像：pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple
+
+# Haru 官方依赖（见 vendor/Haru/haru/pyproject.toml）
+torch>=2.6
+transformers>=5.16
+tokenizers>=0.21
+safetensors>=0.4
+huggingface-hub>=0.26
+numpy>=1.26
+scipy>=1.13
+soundfile>=0.13
+aiohttp>=3.10,<4
+sphn>=0.2,<0.3
+
+# 桌宠额外需要
+sounddevice>=0.5          # 麦克风采集 + 本地播放
+
+# 可选：美术资产处理（抠图 / 表情分层）
+# rembg>=2.0              # 需额外下载 u2net.onnx 模型
+# pillow>=10

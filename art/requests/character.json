@@ -1,0 +1,10 @@
+{
+  "requests": [
+    {
+      "prompt": "A single character reference sheet for a 16-bit pixel art desktop pet sprite. The character is a cute chibi girl about six years old: big round head, short dark-brown bob hair with one small red hair clip and a single ahoge strand, large sparkling anime eyes, tiny nose, rosy cheeks. She wears a mustard-yellow hoodie, a red scarf, white socks and small dark boots. Full body, standing straight, facing the viewer, arms relaxed at her sides, calm friendly smile. 1990s SNES style pixel art, crisp hard-edged square pixels, limited warm palette, flat solid pure white background, character centered and filling most of the frame.",
+      "aspect_ratio": "1:1",
+      "area": "2K",
+      "output_file": "pixelkid_character"
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>橘猫 · 像素桌宠（淘气玩耍版）</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:320px;height:360px}
+  svg{width:320px;height:360px;display:block;image-rendering:pixelated;shape-rendering:crispEdges}
+  #bubble{position:absolute;top:-6px;left:50%;transform:translateX(-50%);max-width:260px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border-radius:14px;font-size:14px;line-height:1.5;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.18);
+    opacity:0;transition:opacity .25s;pointer-events:none;z-index:5}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);
+    border:8px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  .breath{animation:breath 3.2s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes breath{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-3px) scaleY(1.012)}}
+  .bump{animation:bump .7s ease-in-out infinite alternate;transform-origin:bottom center}
+  @keyframes bump{from{transform:translateY(0)}to{transform:translateY(-6px)}}
+  .idle-head{animation:idleHead 4.8s ease-in-out infinite;transform-origin:50% 90%}
+  @keyframes idleHead{0%,100%{transform:rotate(0)}50%{transform:rotate(-2.5deg)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <svg viewBox="0 0 80 96" xmlns="http://www.w3.org/2000/svg">
+    <g class="breath">
+      <g id="body">
+        <!-- 脚 -->
+        <rect x="28" y="88" width="12" height="5" fill="#C96F22"/>
+        <rect x="60" y="88" width="12" height="5" fill="#C96F22"/>
+        <!-- 身体 -->
+        <rect x="36" y="84" width="52" height="48" fill="#E8862E"/>
+        <rect x="36" y="84" width="52" height="8" fill="#D97A22"/>
+        <rect x="36" y="120" width="52" height="8" fill="#D97A22"/>
+        <rect x="46" y="94" width="34" height="34" fill="#F2C078"/>
+        <!-- 尾巴（可摆动） -->
+        <g id="tail">
+          <rect x="86" y="60" width="3" height="14" fill="#E8862E"/>
+          <rect x="89" y="48" width="3" height="14" fill="#E8862E"/>
+          <rect x="92" y="38" width="3" height="12" fill="#E8862E"/>
+        </g>
+      </g>
+      <g id="head">
+        <!-- 耳朵 -->
+        <rect x="40" y="16" width="8" height="16" fill="#E8862E"/>
+        <rect x="72" y="16" width="8" height="16" fill="#E8862E"/>
+        <rect x="42" y="18" width="4" height="10" fill="#D97A22"/>
+        <rect x="74" y="18" width="4" height="10" fill="#D97A22"/>
+        <!-- 头 -->
+        <rect x="48" y="22" width="28" height="30" fill="#F2C078"/>
+        <rect x="50" y="22" width="24" height="6" fill="#F7D9A8"/>
+        <rect x="46" y="34" width="36" height="4" fill="#C96F22"/> <!-- 斑纹 -->
+        <!-- 眼睛 -->
+        <g id="eyes" fill="#2B2622">
+          <rect id="eyeL" x="54" y="30" width="4" height="7"/>
+          <rect id="eyeR" x="70" y="30" width="4" height="7"/>
+        </g>
+        <rect id="shineL" x="54" y="30" width="2" height="2" fill="#FFFFFF"/>
+        <rect id="shineR" x="70" y="30" width="2" height="2" fill="#FFFFFF"/>
+        <g id="brows" fill="#8A6B60" opacity="0.85">
+          <rect id="browL" x="52" y="26" width="6" height="1"/>
+          <rect id="browR" x="70" y="26" width="6" height="1"/>
+        </g>
+        <!-- 嘴 -->
+        <g id="mouthParts">
+          <rect id="mTop" x="57" y="48" width="8" height="1" fill="#2B2622"/>
+          <rect id="mBot" x="57" y="54" width="8" height="1" fill="#2B2622"/>
+          <rect id="mL" x="57" y="49" width="1" height="5" fill="#2B2622"/>
+          <rect id="mR" x="64" y="49" width="1" height="5" fill="#2B2622"/>
+          <rect id="mIn" x="58" y="49" width="6" height="5" fill="#C96F22"/>
+        </g>
+        <!-- 腮红 -->
+        <rect id="blushL" x="48" y="44" width="5" height="3" fill="#F4A0B8" opacity="0.7"/>
+        <rect id="blushR" x="75" y="44" width="5" height="3" fill="#F4A0B8" opacity="0.7"/>
+        <!-- 爪子（可上扬/按脸） -->
+        <g id="paw">
+          <rect id="pawPad" x="58" y="66" width="12" height="8" fill="#D97A22"/>
+          <rect id="pawToe1" x="56" y="74" width="3" height="2" fill="#C96F22"/>
+          <rect id="pawToe2" x="62" y="74" width="3" height="2" fill="#C96F22"/>
+          <rect id="pawToe3" x="68" y="74" width="3" height="2" fill="#C96F22"/>
+        </g>
+        <g id="fx"></g>
+      </g>
+    </g>
+  </svg>
+</div>
+<script>
+(function(){
+  var svg=document.querySelector('svg'),stage=document.getElementById('stage');
+  var bubble=document.getElementById('bubble'),fx=document.getElementById('fx');
+  var body=document.getElementById('body'),head=document.getElementById('head'),paw=document.getElementById('paw'),tail=document.getElementById('tail');
+  var E={L:document.getElementById('eyeL'),R:document.getElementById('eyeR'),
+         sL:document.getElementById('shineL'),sR:document.getElementById('shineR'),
+         bL:document.getElementById('browL'),bR:document.getElementById('browR'),
+         mT:document.getElementById('mTop'),mB:document.getElementById('mBot'),
+         mL:document.getElementById('mL'),mR:document.getElementById('mR'),mIn:document.getElementById('mIn'),
+         blushL:document.getElementById('blushL'),blushR:document.getElementById('blushR'),
+         pawPad:document.getElementById('pawPad'),toe1:document.getElementById('pawToe1'),toe2:document.getElementById('pawToe2'),toe3:document.getElementById('pawToe3')};
+  var NS='http://www.w3.org/2000/svg';
+  function block(x,y,w,h,fill){var r=document.createElementNS(NS,'rect');
+    r.setAttribute('x',x);r.setAttribute('y',y);r.setAttribute('width',w);
+    r.setAttribute('height',h);r.setAttribute('fill',fill);return r;}
+  function eyes(w,h,y){E.L.setAttribute('width',w);E.R.setAttribute('width',w);
+    E.L.setAttribute('height',h);E.R.setAttribute('height',h);
+    E.L.setAttribute('y',y);E.R.setAttribute('y',y);
+    E.sL.setAttribute('width',Math.min(2,w));E.sR.setAttribute('width',Math.min(2,w));
+    E.sL.setAttribute('height',Math.min(2,h));E.sR.setAttribute('height',Math.min(2,h));
+    E.sL.setAttribute('y',y);E.sR.setAttribute('y',y);}
+  function brows(yL,yR){E.bL.setAttribute('y',yL);E.bR.setAttribute('y',yR);}
+  function mouthShape(top,bottom){E.mT.setAttribute('y',top);E.mB.setAttribute('y',bottom);
+    E.mL.setAttribute('y',top);E.mL.setAttribute('height',bottom-top);
+    E.mR.setAttribute('y',top);E.mR.setAttribute('height',bottom-top);
+    E.mIn.setAttribute('y',top+1);E.mIn.setAttribute('height',bottom-top-1);}
+  function clearFx(){while(fx.firstChild)fx.removeChild(fx.firstChild);}
+  function blush(on){E.blushL.setAttribute('opacity',on?0.7:0);E.blushR.setAttribute('opacity',on?0.7:0);}
+  function wink(on){var w=on?2:4,h=on?2:7;eyes(w,h,30);E.sL.setAttribute('width',1);E.sR.setAttribute('width',1);
+    E.sL.setAttribute('height',1);E.sR.setAttribute('height',1);E.sL.setAttribute('y',30);E.sR.setAttribute('y',30);}
+
+  function face(mode){
+    clearFx();
+    if(mode==='idle'){eyes(4,7,30);brows(27,27);mouthShape(48,54,'#C96F22');blush(true);}
+    if(mode==='play'){eyes(4,7,30);brows(26,26);mouthShape(48,54,'#C96F22');blush(true);}
+    if(mode==='talk'){eyes(4,7,30);brows(27,27);mouthShape(48,54,'#C96F22');blush(true);}
+    if(mode==='peek_up'){eyes(5,8,28);brows(25,25);mouthShape(47,55,'#C96F22');blush(true);}
+    if(mode==='head_talk'){eyes(4,7,30);brows(27,27);mouthShape(48,54,'#C96F22');blush(false);}
+    if(mode==='wave_talk'){eyes(4,7,30);brows(27,27);mouthShape(47,54,'#C96F22');blush(true);}
+    if(mode==='flirt'){wink(true);brows(27,27);mouthShape(49,53,'#C96F22');blush(true);}
+    if(mode==='face_rub'){eyes(4,1,38);brows(30,30);mouthShape(50,54,'#C96F22');blush(false);}
+    if(mode==='gpu_hot'){eyes(4,2,34);mouthShape(48,56,'#C96F22');fx.appendChild(block(66,26,2,4,'#85B7EB'));}
+    if(mode==='git_commit'){eyes(3,6,31);E.R.setAttribute('width',5);E.R.setAttribute('height',9);E.R.setAttribute('y',27);brows(29,25);mouthShape(49,55,'#C96F22');}
+    if(mode==='back_online'){eyes(5,8,28);mouthShape(47,55,'#D4537E');fx.appendChild(block(70,20,2,6,'#EF9F27'));}
+    if(mode==='naughty'){wink(true);mouthShape(49,52,'#D4537E');fx.appendChild(block(40,52,3,3,'#D4537E'));}
+    if(mode==='idle_long'){eyes(4,1,36);mouthShape(50,54,'#C96F22');fx.appendChild(block(70,18,3,3,'#B4B2A9'));}
+  }
+  var talking=false, mouthOpen=false, headT=null, bodyT=null, pawT=null, timers=[];
+  function later(fn,ms){var t=setTimeout(fn,ms);timers.push(t);return t;}
+  function clearTimers(){timers.forEach(function(t){clearTimeout(t);});timers=[];}
+  function setMouthOpen(o){ if(o){ mouthShape(49,55,'#C96F22'); } else { mouthShape(48,54,'#C96F22'); } }
+  function speakStart(kind){
+    talking=true; clearTimers(); mouthOpen=true; setMouthOpen(true);
+    svg.classList.add('talk');
+    face(kind||'idle');
+    var t=setTimeout(function(){if(talking){mouthOpen=false;setMouthOpen(false);svg.classList.remove('talk');}},350);
+    timers.push(t);
+  }
+  function speakEnd(){talking=false; clearTimers(); mouthOpen=false; setMouthOpen(false); svg.classList.remove('talk');}
+
+  function setHead(m){head.setAttribute('transform',m);}
+  function setBody(m){body.setAttribute('transform',m);}
+  function setPaw(m){paw.setAttribute('transform',m);}
+
+  function petSay(text,kind){
+    bubble.textContent=text||'……';bubble.className='bubble show';
+    var k=kind||'idle';
+    // 行为映射：未知 kind 归一为 idle
+    if(k==='play'){ svg.classList.add('bump'); startWag(); later(function(){svg.classList.remove('bump'); stopWag();},700); }
+    if(k==='peek_up'){ setHead('translate(0,-14)'); later(function(){ if(currentKind!=='peek_up') setHead(''); },2500); }
+    if(k==='head_talk'){ setHead('rotate(-10 40 48)'); }
+    if(k==='wave_talk'){ setPaw('translate(0,-16)'); later(function(){ if(currentKind!=='wave_talk') setPaw(''); },1500); }
+    if(k==='face_rub'){
+      setBody('translate(0,6)'); setPaw('translate(0,10)');
+      later(function(){ if(currentKind!=='face_rub'){ setBody(''); setPaw(''); } },3000);
+    }
+    if(k==='flirt'){ face('flirt'); }
+    if(k==='idle'){ svg.classList.remove('bump'); stopWag(); }
+    currentKind=k;
+    clearTimeout(window._petBubbleTimer);
+    window._petBubbleTimer=setTimeout(function(){bubble.className='bubble';svg.classList.remove('bump');},5200);
+  }
+  var currentKind='idle';
+  function petDemo(){petSay('咦？……刚才那个大东西又响啦。','gpu_hot');}
+  function petPlayDemo(){petSay('来玩！蹦蹦蹦！','play');}
+  function petPeekDemo(){petSay('……呜？上面好像有光。','peek_up');}
+  function petWaveDemo(){petSay('喂喂喂，摸摸头～','wave_talk');}
+  function petFlirtDemo(){petSay('你笑了我就不理你了。','flirt');}
+  function petRubDemo(){petSay('……今天也是被自己揉脸。','face_rub');}
+  function petTalkDemo(){petSay('我说点什么呢……','talk');}
+
+  // 尾巴摇摆（玩耍）
+  var wagT=null;
+  function startWag(){ if(wagT) return; wagT=setInterval(function(){
+    var o=(Math.floor(Date.now()/180)%2===0)?0:-1;
+    tail.setAttribute('transform','translate('+o+' 0)');
+  },180); }
+  function stopWag(){ clearInterval(wagT); wagT=null; }
+
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){try{var d=JSON.parse(e.data);petSay(d.text,d.kind);}catch(err){}};
+  }catch(err){}
+  try{
+    var ss=new EventSource('http://127.0.0.1:8999/speak');
+    ss.onmessage=function(e){
+      try{
+        var d=JSON.parse(e.data);
+        if(d.state==='start'){speakStart(d.kind);}
+        else if(d.state==='frame'){ /* 嘴型脉冲 */ }
+        else if(d.state==='end'){speakEnd();}
+      }catch(err){}
+    };
+  }catch(err){}
+})();
+</script>
+</body>
+</html>

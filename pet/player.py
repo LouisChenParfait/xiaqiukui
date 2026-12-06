@@ -1,0 +1,346 @@
+"""本地音频播放：24 kHz float32 帧 → sounddevice 输出。
+
+无 sounddevice 时降级为静默（链路仍可跑通）。
+
+v3.3 的两个改动（冲着用户实测的「磕磕绊绊 / 抽风」去的）
+------------------------------------------------------
+1. **抖动缓冲**：以前生产端严格按音频时钟节拍产帧，队列深度几乎是 0，
+   于是推理只要比实时慢一点（GPU 被别的进程占着时经常慢好几倍），
+   播放器的回调就会「没音频可放」，填一段静音插进话中间——
+   这就是「磕磕绊绊」。实测一轮对话下来空转 81 次。
+   现在队列维持一个目标深度（默认 6 帧 ≈ 0.8s），生产端只在**队列比目标深**
+   时才等节拍；队列浅了就尽快产帧，把推理的抖动吸收在缓冲里。
+
+2. **淡出而不是硬切**：用户插话时以前直接 player.clear()，正在播的那句被一刀
+   切掉，听感就是「咔」一下断在半个字上。现在先在 ~0.4s 内把音量淡到 0
+   再清队列，断音但不刺耳；等下一轮说话再把音量淡回来。
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+from collections import deque
+from time import monotonic
+
+SAMPLE_RATE = 24000
+FRAME_SAMPLES = 3200  # 133 ms
+
+
+class SpeechGate:
+    """判断这一帧模型到底有没有在出声（v3.1：能量 + token 双判）。
+
+    v3 只看 token，这是错的。实测（scripts/probe_tokens.py，Haru-4B 真机）：
+    Haru 的文字 token 是**稀疏采样**，一个 utterance 的结构是
+
+        eop 标记 -> 1~4 个文字帧 -> 4~5 个 pad 帧（这里才是真正的字音）-> 真静音
+
+    也就是说 pad token 只表示「这一帧没有新文字」，**不代表静音**：那些 pad 帧
+    的音频 RMS 高达 0.17、峰值 0.39，是实打实的话。只按 token 判断，等于把每个
+    句子最后 4~5 个字音换成数字静音——用户听到的就是「总是到某个逗号前的字
+    突然说到一半就掐断」。
+
+    v3.1 的判据（scripts/probe_tokens.py 实测 656 帧的分布是干净双峰）：
+        rms < 1e-4 的 605 帧是真静音，rms >= 1e-2 的 43 帧是真语音，
+        1e-3 ~ 3e-3 之间一帧都没有 -> 取 0.002 做阈值毫无争议。
+
+    于是：没有文字 token 的帧靠能量判（0.002），有文字 token 的帧用更低的门限
+    （0.0005），保证任何一帧真话音都不会被切掉；纯静音一律换成数字静音（仍推
+    一帧，保持 133ms 播放节拍，避免 underrun）。
+    """
+
+    def __init__(self, silent_tokens, tail_frames: int = 3,
+                 rms_thresh: float = 0.002, text_rms_thresh: float = 0.0005):
+        self.silent = frozenset(int(t) for t in silent_tokens)
+        self.tail_frames = tail_frames
+        self.rms_thresh = rms_thresh
+        self.text_rms_thresh = text_rms_thresh
+        self._tail = 0
+        self._zero = None
+
+    @staticmethod
+    def _rms(audio) -> float:
+        import numpy as np
+        try:
+            return float(np.sqrt(np.mean(np.asarray(audio, dtype=np.float32) ** 2)))
+        except Exception:
+            return 0.0
+
+    def is_speech(self, frame) -> bool:
+        """这一帧是不是真在出声（能量判据，和 pcm() 用同一套）。"""
+        audio = getattr(frame, "audio", None)
+        if audio is None:
+            return False
+        rms = self._rms(audio)
+        token = getattr(frame, "token", None)
+        if token is None:
+            # Mock / 旧 Frame 没带 token：退化为「有文字就算在说话」
+            return bool(getattr(frame, "text", "")) or rms > self.rms_thresh
+        try:
+            by_token = int(token) not in self.silent
+        except Exception:
+            by_token = bool(getattr(frame, "text", ""))
+        if by_token:
+            # 有文字 token = 一定在说话（哪怕这一帧声音还没出来）
+            return True
+        return rms > self.rms_thresh
+
+    def pcm(self, frame):
+        """返回该帧真正该送给播放器的 PCM；None 表示没有音频。"""
+        if frame.audio is None:
+            return None
+        import numpy as np
+
+        speech = self.is_speech(frame)
+        if speech:
+            self._tail = self.tail_frames
+        elif self._tail > 0:
+            self._tail -= 1
+            speech = True
+
+        if speech:
+            return frame.audio
+        if self._zero is None or len(self._zero) != len(frame.audio):
+            self._zero = np.zeros_like(frame.audio)
+        return self._zero
+
+
+class AudioPlayer:
+    def __init__(self, *, verbose: bool = False, target_depth: int = 6):
+        self.verbose = verbose
+        self.target_depth = int(target_depth)      # 抖动缓冲目标深度（帧）
+        self._q: queue.Queue = queue.Queue(maxsize=64)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._stream = None
+        self.enabled = False
+        self.underruns = 0  # 播放中没音频可放、被迫填静音的次数（断续指标）
+        self.drops = 0      # 缓冲满导致丢帧的次数（正常应为 0）
+        self.muted = False   # 静音开关（托盘菜单 → /mute 端点）
+        self.depth_min = 0  # 队列深度统计
+        self.depth_max = 0
+        self.depth_sum = 0
+        self.depth_n = 0
+        self._playing = False   # 已经播过东西（用来区分「起播前空转」和「中途断流」）
+        self.pushed_samples = 0  # 累计推入的采样数
+        self.played_samples = 0  # 累计真正播出去的采样数
+        self.played_rms = 0.0   # 最后一帧真正播出去的音量（原始波形）
+        self.played_out_rms = 0.0  # 真正送进声卡的音量（含淡出淡入增益）
+        self.played_peak = 0.0  # 最近 ~1.3s 播出去的最大音量（诊断用）
+        self.played_tag = None  # 最后播出去的那一帧的标签（对话主管用它对齐文字）
+        self._clear_on_fade = False  # 淡出到底后把剩下的队列丢掉（打断时别让余音冒出来）
+        self._gain = 1.0        # 当前音量（淡出/淡入用）
+        self._gain_target = 1.0
+        self._gain_step = 0.0   # >0 表示每帧向目标靠近这么多
+        # 真正播出去的波形（带时刻），回声检测要拿它当参考
+        self._played: deque[tuple[float, object]] = deque(maxlen=96)
+
+    def start(self) -> bool:
+        try:
+            import numpy as np
+            import sounddevice as sd
+            self._stream = sd.OutputStream(
+                samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                callback=self._callback, blocksize=FRAME_SAMPLES,
+            )
+            self._stream.start()
+            self.enabled = True
+        except Exception as exc:
+            if self.verbose:
+                print(f"[AudioPlayer] 不可用：{exc}")
+            self.enabled = False
+            return False
+        self._thread = threading.Thread(target=self._pump, daemon=True, name="audio-player")
+        self._thread.start()
+        return True
+
+    def _callback(self, outdata, frames, time, status):
+        try:
+            item = self._q.get_nowait()
+        except queue.Empty:
+            # 队列空了：起播前是「预热」，播过之后才是真的断流
+            if self._playing:
+                self.underruns += 1
+            self._playing = False
+            outdata[:] = 0.0
+            self.played_out_rms = 0.0
+            return
+        # 队列里存的是 (波形, 标签)；老代码直接塞裸数组也兼容
+        if isinstance(item, tuple):
+            data, tag = item
+        else:
+            data, tag = item, None
+        self._playing = True
+        n = min(len(data), frames)
+        outdata[:n, 0] = data[:n]
+        self.played_samples += n
+        self.played_tag = tag
+        try:
+            import numpy as np
+            self.played_rms = float(np.sqrt(np.mean(
+                np.asarray(data[:n], dtype=np.float32) ** 2)))
+            self.played_peak = max(self.played_peak * 0.9, self.played_rms)
+        except Exception:
+            pass
+        if n < frames:
+            outdata[n:, 0] = 0.0
+        # 淡出/淡入：每帧向目标音量靠近一点
+        if self._gain != self._gain_target and self._gain_step > 0:
+            step = self._gain_step
+            if self._gain < self._gain_target:
+                self._gain = min(self._gain_target, self._gain + step)
+            else:
+                self._gain = max(self._gain_target, self._gain - step)
+        if self._gain < 0.999:
+            outdata[:] *= self._gain
+        try:
+            import numpy as np
+            # 真正送进声卡的电平：淡出到底时这就是 0，
+            # 对话主管靠它判断「这一轮用户到底听见声音了没」。
+            self.played_out_rms = float(np.sqrt(np.mean(
+                np.asarray(outdata[:n, 0], dtype=np.float32) ** 2)))
+        except Exception:
+            pass
+        # 淡出到底：把剩下的队列丢掉。否则被打断的那句会在下一轮淡入时
+        # 又冒出来（用户听到的是「明明打断了，她还在说」）。
+        if self._clear_on_fade and self._gain_target <= 0.0 and self._gain <= 0.001:
+            self._clear_on_fade = False
+            self.clear()
+        try:
+            self._played.append((monotonic(), data))
+        except Exception:
+            pass
+
+    def _pump(self) -> None:
+        while not self._stop.wait(0.2):
+            pass
+
+    def qsize(self) -> int:
+        """当前待播放帧数。生产端用它做背压，避免缓冲空掉填静音。"""
+        return self._q.qsize()
+
+    def depth_stats(self) -> dict:
+        """队列深度统计（判断抖动缓冲有没有起作用）。"""
+        avg = (self.depth_sum / self.depth_n) if self.depth_n else 0.0
+        return {"min": self.depth_min, "max": self.depth_max,
+                "avg": round(avg, 2), "samples": self.depth_n,
+                "underruns": self.underruns, "drops": self.drops}
+
+    def push(self, pcm, tag=None) -> None:
+        """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。"""
+        if not self.enabled or pcm is None:
+            return
+        try:
+            self._q.put_nowait((pcm, tag))
+            self.pushed_samples += len(pcm)
+            d = self._q.qsize()
+            self.depth_min = min(self.depth_min or d, d)
+            self.depth_max = max(self.depth_max, d)
+            self.depth_sum += d
+            self.depth_n += 1
+        except queue.Full:
+            # 缓冲满了说明生产快于消费：丢最旧的一帧，防止延迟无限累积。
+            self.drops += 1
+            try:
+                self._q.get_nowait()
+                self._q.put_nowait((pcm, tag))
+            except queue.Empty:
+                pass
+
+    def recent_output(self, t0: float, t1: float):
+        """取 [t0, t1] 之间真正播出去的 PCM（连续波形）+ 它的起始时刻。
+
+        回声检测（pet/echo.py）要拿它和麦克风信号做相关性：自己播出去的声音
+        被麦克风收回来时，两段波形是相关的；真人插话则不相关。
+        """
+        import numpy as np
+        chunks = [(t, d) for t, d in self._played if t + len(d) / SAMPLE_RATE >= t0
+                  and t <= t1]
+        if not chunks:
+            return None, None
+        start = chunks[0][0]
+        total = int((t1 - start) * SAMPLE_RATE) + SAMPLE_RATE
+        buf = np.zeros(max(total, 1), dtype=np.float32)
+        for t, d in chunks:
+            off = int(round((t - start) * SAMPLE_RATE))
+            if off < 0:
+                continue
+            end = min(off + len(d), len(buf))
+            if end > off:
+                buf[off:end] = d[:end - off]
+        return buf, start
+
+    def dump_recent(self, path: str, seconds: float = 12.0) -> bool:
+        """把最近 seconds 秒真正播出去的波形存成 wav（离线分析用）。
+
+        排查「回啸」这类怪声时，需要看她到底播了什么：
+        是一个长音？是同一句在重复？还是同一段声音延迟后又出现一次？
+        """
+        try:
+            import numpy as np
+            import wave
+            now = monotonic()
+            chunks = [(t, d) for t, d in self._played if t >= now - seconds]
+            if not chunks:
+                return False
+            start = chunks[0][0]
+            end_t = chunks[-1][0] + len(chunks[-1][1]) / SAMPLE_RATE
+            total = int((end_t - start) * SAMPLE_RATE)
+            buf = np.zeros(max(total, 1), dtype=np.float32)
+            for t, d in chunks:
+                off = int(round((t - start) * SAMPLE_RATE))
+                end = min(off + len(d), len(buf))
+                if end > off:
+                    buf[off:end] = d[:end - off]
+            with wave.open(path, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(SAMPLE_RATE)
+                w.writeframes((np.clip(buf, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+            return True
+        except Exception:
+            return False
+
+    def fade_out(self, seconds: float = 0.4) -> None:
+        """在 seconds 内把音量淡到 0（打断时用，不刺耳）。
+
+        淡完之后队列里剩下的音频会被丢掉（_clear_on_fade）：
+        不丢的话，被打断的那句会在下一轮淡入时又冒出来。
+        """
+        frames = max(1.0, seconds / (FRAME_SAMPLES / SAMPLE_RATE))
+        self._gain_step = max(self._gain_step, 1.0 / frames)
+        self._gain_target = 0.0
+        self._clear_on_fade = True
+
+    def fade_in(self, seconds: float = 0.3) -> None:
+        """把音量淡回 1（下一轮开口时用）。"""
+        # 上一轮被打断时淡出还没走完：先把余音丢掉再淡回来，
+        # 否则被打断的那半句会在这一轮里又冒出来（用户明明打断了，她还在说）。
+        if self._clear_on_fade:
+            self._clear_on_fade = False
+            self._gain = 0.0
+            self.clear()
+        frames = max(1.0, seconds / (FRAME_SAMPLES / SAMPLE_RATE))
+        self._gain_step = max(self._gain_step, 1.0 / frames)
+        self._gain_target = 1.0
+
+    def gain_now(self) -> float:
+        return self._gain
+
+    def clear(self) -> None:
+        """清空待播队列（用户插话时用：立刻掐掉正在说的话）。"""
+        while True:
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+        self.enabled = False

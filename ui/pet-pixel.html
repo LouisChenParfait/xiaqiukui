@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>团团 · 像素桌宠（手绘版）</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:320px;height:360px}
+  svg{width:320px;height:360px;display:block;image-rendering:pixelated;shape-rendering:crispEdges}
+  #bubble{position:absolute;top:-6px;left:50%;transform:translateX(-50%);max-width:260px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border-radius:14px;font-size:14px;
+    line-height:1.5;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.18);
+    opacity:0;transition:opacity .25s;pointer-events:none}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);
+    border:8px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  .breath{animation:breath 3.2s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes breath{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-3px) scaleY(1.012)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <svg viewBox="0 0 80 96" xmlns="http://www.w3.org/2000/svg">
+    <g class="breath">
+      <rect x="22" y="92" width="36" height="2" fill="#D3C9B6" opacity="0.4"/>
+      <g fill="#2B2622">
+        <rect x="32" y="6" width="16" height="2"/>
+        <rect x="26" y="8" width="28" height="2"/>
+        <rect x="22" y="10" width="36" height="2"/>
+        <rect x="20" y="12" width="40" height="2"/>
+        <rect x="18" y="14" width="44" height="2"/>
+        <rect x="18" y="16" width="6" height="12"/>
+        <rect x="56" y="16" width="6" height="12"/>
+        <rect x="16" y="20" width="4" height="14"/>
+        <rect x="60" y="20" width="4" height="14"/>
+        <rect x="14" y="26" width="6" height="10"/>
+        <rect x="12" y="32" width="6" height="10"/>
+        <rect x="14" y="40" width="8" height="6"/>
+        <rect x="60" y="26" width="6" height="10"/>
+        <rect x="62" y="32" width="6" height="10"/>
+        <rect x="58" y="40" width="8" height="6"/>
+        <rect x="24" y="18" width="8" height="4"/>
+        <rect x="34" y="16" width="12" height="4"/>
+        <rect x="48" y="18" width="8" height="4"/>
+        <rect x="28" y="22" width="6" height="3"/>
+        <rect x="38" y="20" width="8" height="3"/>
+        <rect x="46" y="22" width="6" height="3"/>
+      </g>
+      <g fill="#F2E8D5">
+        <rect x="26" y="16" width="28" height="4"/>
+        <rect x="22" y="20" width="36" height="4"/>
+        <rect x="20" y="24" width="40" height="28"/>
+        <rect x="22" y="52" width="36" height="4"/>
+        <rect x="26" y="56" width="28" height="3"/>
+        <rect x="32" y="59" width="16" height="2"/>
+      </g>
+      <rect x="24" y="46" width="6" height="3" fill="#F4C0D1" opacity="0.75"/>
+      <rect x="50" y="46" width="6" height="3" fill="#F4C0D1" opacity="0.75"/>
+      <g id="eyes" fill="#2B2622">
+        <rect id="eyeL" x="30" y="34" width="4" height="7"/>
+        <rect id="eyeR" x="46" y="34" width="4" height="7"/>
+      </g>
+      <rect id="shineL" x="30" y="34" width="2" height="2" fill="#FFFFFF"/>
+      <rect id="shineR" x="46" y="34" width="2" height="2" fill="#FFFFFF"/>
+      <g id="brows" fill="#8A6B60" opacity="0.85">
+        <rect id="browL" x="29" y="30" width="6" height="1"/>
+        <rect id="browR" x="45" y="30" width="6" height="1"/>
+      </g>
+      <path d="M39 43 h3 v2 h-2 v2 h-1 z" fill="#8A6B60"/>
+      <g id="mouthParts">
+        <rect id="mTop" x="37" y="50" width="6" height="1" fill="#2B2622"/>
+        <rect id="mBot" x="37" y="56" width="6" height="1" fill="#2B2622"/>
+        <rect id="mL" x="37" y="51" width="1" height="5" fill="#2B2622"/>
+        <rect id="mR" x="42" y="51" width="1" height="5" fill="#2B2622"/>
+        <rect id="mIn" x="38" y="51" width="4" height="5" fill="#8A6B60"/>
+      </g>
+      <g fill="#D9B84E">
+        <rect x="32" y="61" width="16" height="3"/>
+        <rect x="28" y="64" width="24" height="3"/>
+        <rect x="26" y="67" width="28" height="3"/>
+      </g>
+      <rect x="30" y="64" width="20" height="1" fill="#B89A3E"/>
+      <g fill="#5B3A7A">
+        <rect x="28" y="70" width="24" height="3"/>
+        <rect x="24" y="73" width="32" height="3"/>
+        <rect x="22" y="76" width="36" height="14"/>
+        <rect x="20" y="90" width="40" height="2"/>
+      </g>
+      <g fill="#3D2554">
+        <rect x="36" y="70" width="8" height="4"/>
+        <rect x="34" y="74" width="12" height="2"/>
+        <rect x="24" y="76" width="2" height="14"/>
+        <rect x="54" y="76" width="2" height="14"/>
+      </g>
+      <g id="fx"></g>
+    </g>
+  </svg>
+</div>
+<script>
+(function(){
+  var bubble=document.getElementById('bubble'),stage=document.getElementById('stage');
+  var NS='http://www.w3.org/2000/svg',fx=document.getElementById('fx');
+  var E={L:document.getElementById('eyeL'),R:document.getElementById('eyeR'),
+         sL:document.getElementById('shineL'),sR:document.getElementById('shineR'),
+         bL:document.getElementById('browL'),bR:document.getElementById('browR'),
+         mT:document.getElementById('mTop'),mB:document.getElementById('mBot'),
+         mL:document.getElementById('mL'),mR:document.getElementById('mR'),mIn:document.getElementById('mIn')};
+  function block(x,y,w,h,fill){var r=document.createElementNS(NS,'rect');
+    r.setAttribute('x',x);r.setAttribute('y',y);r.setAttribute('width',w);
+    r.setAttribute('height',h);r.setAttribute('fill',fill);return r;}
+  function eyes(w,h,y){E.L.setAttribute('width',w);E.R.setAttribute('width',w);
+    E.L.setAttribute('height',h);E.R.setAttribute('height',h);
+    E.L.setAttribute('y',y);E.R.setAttribute('y',y);
+    E.sL.setAttribute('width',Math.min(2,w));E.sR.setAttribute('width',Math.min(2,w));
+    E.sL.setAttribute('height',Math.min(2,h));E.sR.setAttribute('height',Math.min(2,h));
+    E.sL.setAttribute('y',y);E.sR.setAttribute('y',y);}
+  function brows(yL,yR){E.bL.setAttribute('y',yL);E.bR.setAttribute('y',yR);}
+  function mouthShape(top,bottom,inner){
+    E.mT.setAttribute('y',top);E.mB.setAttribute('y',bottom);
+    E.mL.setAttribute('y',top);E.mL.setAttribute('height',bottom-top);
+    E.mR.setAttribute('y',top);E.mR.setAttribute('height',bottom-top);
+    E.mIn.setAttribute('y',top+1);E.mIn.setAttribute('height',bottom-top-1);
+    E.mIn.setAttribute('fill',inner);
+  }
+  function clearFx(){while(fx.firstChild)fx.removeChild(fx.firstChild);}
+  function face(mode){
+    clearFx();eyes(4,7,34);brows(30,30);mouthShape(50,57,'#8A6B60');
+    stage.classList.remove('talk');
+    if(mode==='gpu_hot'){
+      eyes(4,2,38);mouthShape(50,59,'#8A6B60');
+      fx.appendChild(block(66,28,2,4,'#85B7EB'));
+      fx.appendChild(block(65,32,4,2,'#85B7EB'));
+    }
+    if(mode==='git_commit'){
+      eyes(3,6,35);E.R.setAttribute('width',5);E.R.setAttribute('height',9);E.R.setAttribute('y',33);
+      brows(32,29);mouthShape(51,56,'#8A6B60');
+    }
+    if(mode==='back_online'){
+      eyes(5,9,33);mouthShape(49,58,'#D4537E');
+      fx.appendChild(block(68,22,2,6,'#EF9F27'));
+      fx.appendChild(block(66,24,6,2,'#EF9F27'));
+    }
+    if(mode==='naughty'){
+      eyes(4,2,38);mouthShape(50,55,'#D4537E');
+      fx.appendChild(block(39,55,3,3,'#D4537E'));
+    }
+    if(mode==='idle_long'){
+      eyes(4,1,40);mouthShape(52,55,'#8A6B60');
+      fx.appendChild(block(68,22,3,3,'#B4B2A9'));
+      fx.appendChild(block(72,17,4,4,'#B4B2A9'));
+    }
+  }
+  var timer=null;
+  window.petSay=function(text,kind){
+    bubble.textContent=text||'……';bubble.className='bubble show';face(kind||'');
+    stage.classList.add('talk');
+    clearTimeout(timer);
+    timer=setTimeout(function(){bubble.className='bubble';stage.classList.remove('talk');},5200);
+  };
+  window.petDemo=function(){window.petSay('唔……那个大东西又在呼呼喘气了。','gpu_hot');};
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){try{var d=JSON.parse(e.data);window.petSay(d.text,d.kind);}catch(err){}};
+  }catch(err){}
+})();
+</script>
+</body>
+</html>

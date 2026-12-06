@@ -1,0 +1,375 @@
+"""桌宠 UI 服务：静态页面 + SSE 事件推送。
+
+浏览器打开 http://127.0.0.1:8999/pet-boy.html
+Python 侧调用 emit(text, kind) 让团团说话。
+无第三方依赖，只用标准库。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+UI_DIR = Path(__file__).resolve().parent / "ui"
+_clients: list[queue.Queue] = []       # 文本气泡
+_speak_clients: list[queue.Queue] = []  # 实时音素/嘴型驱动
+_say_clients: list[queue.Queue] = []   # 后端消费的「让团团说」队列（/say -> 语音合成）
+_lock = threading.Lock()
+
+PET_STATE = "idle"          # 当前团团状态：idle / listening / speaking / reacting
+_mute_target = None            # 播放器（托盘菜单的「静音」开关打 /mute 端点）
+_character_target = None       # main.py 注册的「换角色」回调（人设/音色要重建会话）
+_current_character: dict = {}  # 当前生效的角色配置（给选择器页面回显）
+
+
+def set_mute_target(p) -> None:
+    """注册播放器，让 /mute 端点能真的把声音关掉。"""
+    global _mute_target
+    _mute_target = p
+
+
+def set_character_target(fn) -> None:
+    """注册换角色的回调：fn(spec: dict) -> dict（返回实际生效的部分）。"""
+    global _character_target
+    _character_target = fn
+
+
+def set_current_character(spec: dict) -> None:
+    global _current_character
+    _current_character = dict(spec or {})
+
+
+def emit_character(spec: dict) -> None:
+    """通知桌宠窗口换形象（精灵表是桌宠侧的事，后端只管人设/音色）。"""
+    payload = ("data: " + json.dumps({"state": "character",
+                                     "sprite": spec.get("sprite", ""),
+                                     "persona": spec.get("persona", ""),
+                                     "voice": spec.get("voice", "")},
+                                    ensure_ascii=False) + "\n\n")
+    with _lock:
+        for q in list(_speak_clients):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+
+def set_pet_state(s: str) -> None:
+    global PET_STATE
+    PET_STATE = s or "idle"
+
+
+def emit_say(text: str, kind: str = "agent_say") -> None:
+    """agent / 外部触发的「让团团说这句话」：推给所有页面的气泡 + 订阅者的说话队列。"""
+    emit(text, kind)
+    payload = f"data: {json.dumps({'text': text, 'kind': kind}, ensure_ascii=False)}\n\n"
+    with _lock:
+        for q in list(_say_clients):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+
+def subscribe_say(q: queue.Queue) -> None:
+    with _lock:
+        _say_clients.append(q)
+
+
+def unsubscribe_say(q: queue.Queue) -> None:
+    with _lock:
+        try:
+            _say_clients.remove(q)
+        except ValueError:
+            pass
+
+
+def status_payload() -> dict:
+    """供 MCP 工具 /api 调试用的运行状态快照。"""
+    from pet.events import gpu_utilization, gpu_detail, latest_commit_time
+    gpu = gpu_utilization()
+    gpu_d = gpu_detail() if gpu is not None else ""
+    ts = latest_commit_time(Path(__file__).resolve().parent)
+    return {
+        "pet_state": PET_STATE,
+        "gpu": gpu,
+        "gpu_detail": gpu_d,
+        "last_commit_ts": ts,
+        "backend": "ok",
+    }
+
+
+def emit(text: str, kind: str = "") -> None:
+    """给所有已连接页面推一句话。"""
+    payload = f"data: {json.dumps({'text': text, 'kind': kind}, ensure_ascii=False)}\n\n"
+    with _lock:
+        for q in list(_clients):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+
+def emit_speak(state: str, phoneme: str = "", *, kind: str = "",
+                 level: float = 0.0) -> None:
+    """推实时说话状态给前端驱动嘴型。
+
+    state: 'start' | 'frame' | 'end'
+      - start: 开始说话，切到说话表情
+      - frame: 每帧驱动嘴开合，phoneme 为该帧识别出的字
+      - end:   说完，恢复 idle
+    """
+    payload = f"data: {json.dumps({'state': state, 'p': phoneme, 'kind': kind, 'lv': round(float(level), 4)}, ensure_ascii=False)}\n\n"
+    with _lock:
+        for q in list(_speak_clients):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _write(self, data: bytes | str) -> None:
+        """写 SSE；写失败即为客户端断开，由上层统一收摊。"""
+        self.wfile.write(data.encode("utf-8") if isinstance(data, str) else data)
+        self.wfile.flush()
+
+    def _sse(self, bucket: list[queue.Queue], hello: bytes = b"") -> None:
+        """通用 SSE 长连接：把本连接排队接到 bucket，循环推消息。
+
+        浏览器刷新/关页时 socket 会断开，此时心跳 ping 或消息写入会抛
+        ConnectionAbortedError(WinError 10053) / BrokenPipeError 等 OSError，
+        属于正常收摊，必须静默处理，否则 socketserver 会打印一整坨 traceback。
+        """
+        q: queue.Queue | None = None
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            q = queue.Queue(maxsize=64)
+            with _lock:
+                bucket.append(q)
+            if hello:
+                self._write(hello)
+            while True:
+                try:
+                    msg = q.get(timeout=5)   # 5s 心跳，断线更快被发现并清理
+                except queue.Empty:
+                    msg = b": ping\n\n"
+                self._write(msg)
+        except OSError:
+            # 连接已断：正常退出，不打日志
+            pass
+        finally:
+            if q is not None:
+                with _lock:
+                    if q in bucket:
+                        bucket.remove(q)
+
+    def do_GET(self):
+        if self.path.startswith("/events"):
+            self._sse(_clients, b"data: {\"text\":\"\\u56e2\\u56e2\\u5728\\u8fd9\\u91cc\\uff01\",\"kind\":\"back_online\"}\n\n")
+            return
+
+        if self.path.startswith("/speak"):
+            self._sse(_speak_clients)
+            return
+
+        if self.path.startswith("/characters"):
+            import json as _json
+            from pet.characters import catalog
+            body = _json.dumps(catalog(_current_character or None),
+                              ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path.startswith("/status"):
+            import json as _json
+            body = _json.dumps(status_payload(), ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if self.path.startswith("/voice/"):
+            vid = self.path.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+            from pet.characters import VOICES
+            info = VOICES.get(vid)
+            if not info:
+                self.send_error(404)
+                return
+            f = Path(__file__).resolve().parent / info["path"]
+            if not f.is_file():
+                self.send_error(404)
+                return
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        name = self.path.split("?")[0].lstrip("/") or "pet.html"
+        target = (UI_DIR / name).resolve()
+        if not str(target).startswith(str(UI_DIR.resolve())) or not target.is_file():
+            self.send_error(404)
+            return
+        data = target.read_bytes()
+        ctype = {".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json",
+                 ".js": "application/javascript", ".css": "text/css"}.get(target.suffix.lower(), "text/html; charset=utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if self.path.split("?")[0].startswith("/mute"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send_error(400, "bad json")
+                return
+            muted = bool(payload.get("muted"))
+            if _mute_target is not None:
+                try:
+                    _mute_target.muted = muted
+                except Exception:
+                    pass
+            body = json.dumps({"ok": True, "muted": muted}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.split("?")[0].startswith("/character"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send_error(400, "bad json")
+                return
+            from pet.characters import resolve
+            cur = _current_character or {}
+            if payload.get("character"):
+                spec = resolve(character=payload.get("character"),
+                               sprite=payload.get("sprite"),
+                               persona=payload.get("persona"),
+                               voice=payload.get("voice"))
+            else:
+                # 只改一轴时，另外两轴保持当前值——不能被预设悄悄重置
+                spec = resolve(sprite=payload.get("sprite") or cur.get("sprite"),
+                               persona=payload.get("persona") or cur.get("persona"),
+                               voice=payload.get("voice") or cur.get("voice"))
+                spec["character"] = cur.get("character", "tuan")
+                spec["title"] = cur.get("title", "")
+                spec["desc"] = cur.get("desc", "")
+            applied = {}
+            if _character_target is not None:
+                try:
+                    applied = _character_target(spec) or {}
+                except Exception as exc:
+                    self.send_error(500, f"apply failed: {exc}")
+                    return
+            set_current_character(spec)
+            emit_character(spec)
+            body = json.dumps({"ok": True, "spec": spec, "applied": applied},
+                              ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.split("?")[0].startswith("/say"):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send_error(400, "bad json")
+                return
+            text = str(payload.get("text") or "").strip()
+            kind = str(payload.get("kind") or "agent_say") or "agent_say"
+            if not text:
+                self.send_error(400, "empty text")
+                return
+            with _lock:
+                for q in list(_say_clients):
+                    try:
+                        q.put_nowait(f"data: {json.dumps({'text': text, 'kind': kind}, ensure_ascii=False)}\n\n")
+                    except queue.Full:
+                        pass
+            emit(text, kind)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            body = json.dumps({"ok": True, "text": text, "kind": kind}).encode("utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """SSE 是无限长连接：请求线程设 daemon，进程退出才不会被挂住；
+    客户端断开引发的 socket 异常也不要打到控制台（Handler 已处理，这里双保险）。"""
+
+    daemon_threads = True
+    # Windows 的 SO_REUSEADDR 允许多个进程同时绑同一端口，连接会被随机分给其中一个，
+    # 出现「新进程启动了却收不到任何 SSE」这种极难排查的情况。NT 上必须关掉，
+    # 让第二个实例直接 bind 失败并报清楚；POSIX 上保留以便快速重启。
+    allow_reuse_address = (os.name != "nt")
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, OSError):
+            return
+        super().handle_error(request, client_address)
+
+
+def serve(port: int = 8999) -> ThreadingHTTPServer:
+    try:
+        srv = _QuietThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        raise SystemExit(
+            f"[ui] 端口 {port} 已被占用（{exc}）。\n"
+            "多半是上一份桌宠还在跑：在那个窗口按 Ctrl+C 关掉，或结束对应的 python.exe 后再启动。"
+        ) from exc
+    threading.Thread(target=srv.serve_forever, daemon=True, name="ui-server").start()
+    return srv
+
+
+if __name__ == "__main__":
+    import time
+    srv = serve()
+    print(f"桌宠页面: http://127.0.0.1:8999/pet-boy.html")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        srv.shutdown()

@@ -1,0 +1,52 @@
+# 虚拟环境（含本机绝对路径，绝不能进仓库）
+.venv/
+.venv-haru/
+.venv-clean/
+venv/
+env/
+
+# 模型权重与下载分片（10 GB+，用 scripts/download_model.py 自行获取）
+models/
+*.part
+*.safetensors
+
+# 官方仓库副本（由 setup 脚本拉取，不内嵌）
+vendor/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 会话备忘（本地工作记录）
+.workbuddy/
+
+# 本机生成的参考音色：由 Windows SAPI 合成，含第三方语音，不随公开仓库分发。
+# clone 后运行 scripts/make_voice_reference.py（Windows）或自备 3~30s 中文语音。
+assets/voice.wav
+assets/voice.flac
+assets/reference.wav
+
+# 本地运行产物
+logs/
+*.log
+
+# 本机位置与本地记忆（不进仓库）
+desktop/pet_config.json
+pet/memory.jsonl
+pet/memory_backup_*.jsonl
+
+# 本机合成的其他参考音色（同 voice.wav 的理由）
+assets/voice_backup.wav
+assets/voice_sapi_*.wav
+assets/voices/
+
+# 本地临时脚本
+_*.py

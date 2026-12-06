@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌宠 · 涂鸦版</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Microsoft YaHei",sans-serif}
+  body{display:flex;align-items:flex-end;justify-content:center}
+  #stage{position:relative;width:340px;height:400px}
+  svg{width:340px;height:400px;display:block;overflow:visible}
+  #bubble{position:absolute;top:-6px;left:50%;transform:translateX(-50%);max-width:270px;
+    padding:10px 14px;background:#fffdf7;color:#3a3330;border:2.5px solid #2B2622;border-radius:16px 14px 18px 12px;
+    font-size:14px;line-height:1.5;text-align:center;box-shadow:3px 4px 0 rgba(43,38,34,.2);
+    opacity:0;transition:opacity .25s;pointer-events:none;transform:rotate(-1deg)}
+  #bubble.show{opacity:1}
+  #bubble::after{content:"";position:absolute;bottom:-10px;left:50%;transform:translateX(-50%);
+    border:9px solid transparent;border-top-color:#fffdf7;border-bottom:0}
+  .breath{animation:breath 3.4s ease-in-out infinite;transform-origin:center bottom}
+  @keyframes breath{0%,100%{transform:translateY(0) rotate(-.6deg)}50%{transform:translateY(-4px) rotate(.6deg)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <svg viewBox="0 0 120 150" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <pattern id="hatchPink" width="5" height="5" patternTransform="rotate(38)" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="0" y2="5" stroke="#8B3F6E" stroke-width="1" opacity="0.35"/>
+      </pattern>
+      <pattern id="hatchGreen" width="5" height="5" patternTransform="rotate(-32)" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="0" y2="5" stroke="#0B3D33" stroke-width="1" opacity="0.3"/>
+      </pattern>
+    </defs>
+    <g class="breath">
+      <ellipse cx="60" cy="145" rx="34" ry="4" fill="#C9BFAE" opacity="0.35"/>
+      <!-- 大绿鞋 -->
+      <g stroke="#2B2622" stroke-width="2.6" stroke-linejoin="round">
+        <path d="M20 116 Q8 118 10 130 Q12 141 28 140 Q46 139 47 127 Q47 117 36 115 Z" fill="#1F6B5C"/>
+        <path d="M73 115 Q62 117 62 127 Q63 139 81 140 Q97 141 99 130 Q101 118 89 116 Z" fill="#1F6B5C"/>
+        <path d="M20 116 Q8 118 10 130 Q12 141 28 140 Q46 139 47 127 Q47 117 36 115 Z" fill="url(#hatchGreen)"/>
+        <path d="M73 115 Q62 117 62 127 Q63 139 81 140 Q97 141 99 130 Q101 118 89 116 Z" fill="url(#hatchGreen)"/>
+        <ellipse cx="27" cy="131" rx="9" ry="5" fill="#F2E8D5" stroke-width="2"/>
+        <ellipse cx="82" cy="131" rx="9" ry="5" fill="#F2E8D5" stroke-width="2"/>
+      </g>
+      <!-- 粉紫衣 -->
+      <g stroke="#2B2622" stroke-width="2.6" stroke-linejoin="round">
+        <path d="M43 88 Q36 90 34 98 Q33 104 39 106 Q43 107 46 104 Q49 108 53 105 Q57 109 60 105 Q64 109 67 105 Q71 108 74 104 Q80 106 82 99 Q80 91 73 88 Z" fill="#D966A8"/>
+        <path d="M43 88 Q36 90 34 98 Q33 104 39 106 Q43 107 46 104 Q49 108 53 105 Q57 109 60 105 Q64 109 67 105 Q71 108 74 104 Q80 106 82 99 Q80 91 73 88 Z" fill="url(#hatchPink)"/>
+        <path d="M50 89 Q50 96 55 98 Q60 100 65 98 Q69 96 69 89" fill="none"/>
+      </g>
+      <!-- 手（摊开） -->
+      <g fill="#E85D2A" stroke="#2B2622" stroke-width="2.4" stroke-linejoin="round">
+        <path id="handL" d="M40 96 Q30 90 24 86 Q19 83 17 87 Q16 90 20 93 Q14 91 13 95 Q12 99 18 101 Q14 103 17 106 Q20 109 25 105 Q31 103 38 106 Z"/>
+        <path id="handR" d="M78 96 Q88 90 94 86 Q99 83 101 87 Q102 90 98 93 Q104 91 105 95 Q106 99 100 101 Q104 103 101 106 Q98 109 93 105 Q87 103 80 106 Z"/>
+      </g>
+      <!-- 大头 -->
+      <path d="M50 20 Q44 30 39 45 Q33 60 36 70 Q39 80 60 82 Q81 80 84 70 Q87 60 81 45 Q76 30 70 20 Q60 15 50 20 Z"
+            fill="#E85D2A" stroke="#2B2622" stroke-width="2.8" stroke-linejoin="round"/>
+      <!-- 呆毛 -->
+      <g stroke="#2B2622" stroke-width="1.8" stroke-linecap="round" fill="none">
+        <path d="M52 21 Q49 12 46 8 M57 19 Q56 10 55 5 M63 19 Q65 10 68 6 M68 21 Q73 13 76 10"/>
+      </g>
+      <!-- 耳朵 -->
+      <g fill="#E85D2A" stroke="#2B2622" stroke-width="2.2">
+        <ellipse cx="37" cy="53" rx="5" ry="6"/>
+        <ellipse cx="83" cy="53" rx="5" ry="6"/>
+      </g>
+      <!-- 眼镜 -->
+      <g stroke="#2B2622" stroke-width="2.4" fill="#FFFDF7">
+        <circle id="glassL" cx="49" cy="44" r="11"/>
+        <circle id="glassR" cx="71" cy="44" r="11"/>
+        <path d="M60 43 Q60 40 60 43" fill="none"/>
+      </g>
+      <!-- 眼珠 -->
+      <g id="eyes" fill="#2B2622">
+        <ellipse id="eyeL" cx="49" cy="45" rx="2" ry="3"/>
+        <ellipse id="eyeR" cx="71" cy="45" rx="2" ry="3"/>
+      </g>
+      <!-- 大鼻子 -->
+      <ellipse cx="60" cy="56" rx="7" ry="6" fill="#D95020" stroke="#2B2622" stroke-width="2.2"/>
+      <!-- 嘴 -->
+      <g id="mouthParts">
+        <ellipse id="mouth" cx="60" cy="70" rx="6" ry="4" fill="#7A2E2E" stroke="#2B2622" stroke-width="2"/>
+        <path id="tongue" d="M57 71 Q60 76 63 71" fill="#D4537E" stroke="none" opacity="0"/>
+      </g>
+      <!-- 特效 -->
+      <g id="fx"></g>
+    </g>
+  </svg>
+</div>
+<script>
+(function(){
+  var bubble=document.getElementById('bubble'),stage=document.getElementById('stage');
+  var NS='http://www.w3.org/2000/svg',fx=document.getElementById('fx');
+  var E={L:document.getElementById('eyeL'),R:document.getElementById('eyeR'),
+         gL:document.getElementById('glassL'),gR:document.getElementById('glassR'),
+         m:document.getElementById('mouth'),t:document.getElementById('tongue'),
+         hL:document.getElementById('handL'),hR:document.getElementById('handR')};
+  function el(tag,attrs){var n=document.createElementNS(NS,tag);
+    for(var k in attrs)n.setAttribute(k,attrs[k]);return n;}
+  function eyes(rx,ry,dy){E.L.setAttribute('rx',rx);E.R.setAttribute('rx',rx);
+    E.L.setAttribute('ry',ry);E.R.setAttribute('ry',ry);
+    E.L.setAttribute('cy',45+dy);E.R.setAttribute('cy',45+dy);}
+  function mouth(rx,ry,cy,fill){E.m.setAttribute('rx',rx);E.m.setAttribute('ry',ry);
+    E.m.setAttribute('cy',cy);E.m.setAttribute('fill',fill);E.t.setAttribute('opacity',0);}
+  function clearFx(){while(fx.firstChild)fx.removeChild(fx.firstChild);}
+  function drops(){fx.appendChild(el('path',{d:'M100 24 Q104 32 100 36 Q96 32 100 24 Z',fill:'#85B7EB',stroke:'#2B2622','stroke-width':1.5}));}
+  function sparkle(){fx.appendChild(el('path',{d:'M101 20 L103 26 L109 28 L103 30 L101 36 L99 30 L93 28 L99 26 Z',fill:'#EF9F27'}));}
+  function zzz(){fx.appendChild(el('text',{x:98,y:22,'font-size':13,fill:'#6B6259','font-family':'sans-serif'}));fx.lastChild.textContent='z';
+    fx.appendChild(el('text',{x:104,y:14,'font-size':10,fill:'#6B6259','font-family':'sans-serif'}));fx.lastChild.textContent='z';}
+
+  function face(mode){
+    clearFx();eyes(2,3,0);mouth(6,4,70,'#7A2E2E');
+    E.gL.setAttribute('r',11);E.gR.setAttribute('r',11);
+    E.hL.setAttribute('transform','');E.hR.setAttribute('transform','');
+    if(mode==='gpu_hot'){eyes(3,0.6,0);mouth(5,7,71,'#7A2E2E');drops();}
+    if(mode==='git_commit'){eyes(1.5,4,-1);E.R.setAttribute('rx',3);E.R.setAttribute('ry',5);
+      mouth(5,2,72,'#7A2E2E');}
+    if(mode==='back_online'){eyes(3,4,0);mouth(9,6,70,'#D4537E');E.t.setAttribute('opacity',1);sparkle();}
+    if(mode==='naughty'){eyes(2,0.6,0);mouth(7,3,70,'#D4537E');E.t.setAttribute('opacity',1);
+      E.hR.setAttribute('transform','rotate(18 88 96)');}
+    if(mode==='idle_long'){eyes(3,0.6,1);mouth(2,2,72,'#7A2E2E');zzz();}
+  }
+  var timer=null;
+  window.petSay=function(text,kind){
+    bubble.textContent=text||'……';bubble.className='bubble show';face(kind||'');
+    clearTimeout(timer);
+    timer=setTimeout(function(){bubble.className='bubble';},5200);
+  };
+  window.petDemo=function(){window.petSay('嗐！又鼓捣什么呢？','gpu_hot');};
+  try{
+    var es=new EventSource('http://127.0.0.1:8999/events');
+    es.onmessage=function(e){try{var d=JSON.parse(e.data);window.petSay(d.text,d.kind);}catch(err){}};
+  }catch(err){}
+})();
+</script>
+</body>
+</html>
