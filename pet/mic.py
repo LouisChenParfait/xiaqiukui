@@ -133,33 +133,60 @@ def _open_probe_stream(idx: int, holder: dict):
 
 
 def probe_input_devices(seconds: float = 2.0, *, exclude_loopback: bool = True,
-                        max_devices: int = 16) -> list[tuple]:
+                        max_devices: int = 16,
+                        open_timeout: float = 8.0) -> list[tuple]:
     """同时打开候选输入设备录 seconds 秒，返回 [(idx, name, peak, rms)] 按 peak 降序。
 
-    同时开而不是逐个开：用户只需在启动时说一句话， whichever 麦克风真的在响
-    就会胜出；也避免逐个探测要等十几秒。打开失败（独占/不支持采样率）的设备跳过。
+    **必须并行开**：本机有 44 个输入设备，其中很多被别的程序独占，
+    独占失败要等好几秒才报错——串行开的话光"开设备"这一步就要 100 多秒
+    （实测 16 个设备 102.7 秒），启动时看起来像卡死。
+    所以每个设备一个线程并行开，并给开设备这一段一个总时间预算。
     """
     devs = [d for d in list_input_devices() if not (exclude_loopback and d["loopback"])]
     devs = devs[:max_devices]
-    streams: list[tuple] = []
-    for d in devs:
-        holder = {"peak": 0.0, "sum": 0.0, "n": 0}
-        st = _open_probe_stream(d["index"], holder)
-        if st is not None:
-            streams.append((d, holder, st))
-    if not streams:
+    if not devs:
+        return []
+    holders = [{"peak": 0.0, "sum": 0.0, "n": 0} for _ in devs]
+    streams: list[Any] = [None] * len(devs)
+
+    def _open(i: int) -> None:
+        try:
+            streams[i] = _open_probe_stream(devs[i]["index"], holders[i])
+        except Exception:
+            streams[i] = None
+
+    threads = []
+    for i in range(len(devs)):
+        th = threading.Thread(target=_open, args=(i,), daemon=True)
+        th.start()
+        threads.append(th)
+    deadline = time.time() + max(1.0, float(open_timeout))
+    for th in threads:
+        th.join(max(0.0, deadline - time.time()))
+
+    opened = [i for i in range(len(devs)) if streams[i] is not None]
+    if not opened:
         return []
     time.sleep(max(0.2, seconds))
     result = []
-    for d, holder, st in streams:
+    for i in opened:
+        holder = holders[i]
         try:
-            st.stop()
-            st.close()
+            streams[i].stop()
+            streams[i].close()
         except Exception:
             pass
         rms = (holder["sum"] / holder["n"]) ** 0.5 if holder["n"] else 0.0
-        result.append((d["index"], d["name"], holder["peak"], rms))
+        result.append((devs[i]["index"], devs[i]["name"], holder["peak"], rms))
     result.sort(key=lambda x: x[2], reverse=True)
+    # 超时之后才打开成功的（迟到的线程）也关掉，别漏设备
+    for i in range(len(devs)):
+        if i in opened or streams[i] is None:
+            continue
+        try:
+            streams[i].close()
+        except Exception:
+            pass
     return result
 
 
@@ -210,44 +237,124 @@ class MicInput:
             "silent": self.silent_streak,
         }
 
-    def start(self) -> bool:
+    def _candidates(self):
+        """(设备索引, 采样率) 候选组合，按成功率排序。
+
+        MME/DirectSound 可以在 24kHz 打开（驱动内部重采样），
+        WASAPI/WDM-KS 只认自己的原生采样率。
+
+        另外：**同名设备在别的 host api 里还有一份**
+        （比如 USBAudio2.0 同时有 MME / DirectSound / WASAPI / WDM-KS 四个）。
+        Windows 音频服务抽风时，MME/WASAPI 打开会一直卡住，
+        而 WDM-KS 是直接走内核驱动、不经过音频服务，
+        所以把同名设备的其它 api 也放进候选里当救兵。
+        """
+        import sounddevice as sd
+        out = []
+        try:
+            devs = sd.query_devices()
+        except Exception:
+            devs = []
+        name = None
+        if self.device is not None:
+            try:
+                info = sd.query_devices(self.device)
+                native = int(info.get("default_samplerate") or 0)
+                name = info.get("name")
+                out.append((self.device, SAMPLE_RATE))
+                if native and native != SAMPLE_RATE:
+                    out.append((self.device, native))
+            except Exception:
+                pass
+        if name:
+            for d in devs:
+                if (d.get("max_input_channels") or 0) <= 0:
+                    continue
+                if d.get("name") != name or d["index"] == self.device:
+                    continue
+                nat = int(d.get("default_samplerate") or 0)
+                if nat:
+                    out.append((d["index"], nat))
+        return out
+
+    def _try_open(self, dev, rate, timeout=4.0):
+        """在独立线程里试开一组参数。卡住就放弃（返回 None）。"""
+        import sounddevice as sd
+        box: dict = {}
+
+        def work() -> None:
+            try:
+                st = sd.InputStream(samplerate=rate, channels=self.channels,
+                                    dtype="float32", device=dev,
+                                    blocksize=1600, callback=self._callback)
+                st.start()
+                box["st"] = st
+            except Exception as exc:
+                box["exc"] = exc
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(max(0.5, float(timeout)))
+        if th.is_alive():
+            return None
+        return box.get("st")
+
+    def _open_stream(self):
+        """真正去打开设备。逐个候选试，每个都有超时，绝不无限期卡住。"""
+        cands = self._candidates()
+        if not cands:
+            raise RuntimeError("no input device")
+        for dev, rate in cands:
+            st = self._try_open(dev, rate)
+            if st is not None:
+                return st, rate
+        raise RuntimeError("no input device (all candidates failed or timed out)")
+
+    def start(self, open_timeout: float = 0.0) -> bool:
+        """开麦。
+
+        **打开设备这一步必须带超时**：Windows 音频栈抽风时
+        （服务重启后端点只剩 WDM-KS、或设备被独占卡住），
+        PortAudio 的 Pa_OpenStream 会**永远不返回**。
+        实测就是整个后端卡在 mic.start() 上、连模型都加载不了。
+        所以放到线程里开，超时就放弃（宁可没麦克风，也不能整个宠物陪葬）。
+        """
         try:
             import numpy as np
-            import sounddevice as sd
+            # sounddevice 不在这里 import：它 import 时就会枚举设备，
+            # 而枚举在 Windows 音频栈抽风时同样可能挂住（要放在看门狗线程里）。
             self._buf = np.zeros(0, dtype=np.float32)
             self._raw = np.zeros(0, dtype=np.float32)
 
-            # MME/DirectSound 可以在 24kHz 打开（驱动内部重采样），WASAPI 共享模式
-            # 只认自己的原生采样率（本机 48kHz）。自动挑麦可能选中 WASAPI 设备，
-            # 所以这里 24kHz 打不开就退回原生率，由回调线性重采样到 24kHz。
-            rates = [SAMPLE_RATE]
-            if self.device is not None:
-                rates.append(int(sd.query_devices(self.device).get("default_samplerate")
-                                 or SAMPLE_RATE))
-            last_exc = None
-            self._stream = None
-            for rate in dict.fromkeys(rates):
-                st = None
+            box: dict = {}
+
+            def _open() -> None:
                 try:
-                    st = sd.InputStream(samplerate=rate, channels=self.channels,
-                                        dtype="float32", device=self.device,
-                                        blocksize=1600, callback=self._callback)
-                    st.start()
-                    self._stream = st
-                    self._rate = rate
-                    self._ratio = SAMPLE_RATE / rate
-                    break
+                    box["res"] = self._open_stream()
                 except Exception as exc:
-                    last_exc = exc
-                    if st is not None:
-                        try:
-                            st.close()
-                        except Exception:
-                            pass
-            if self._stream is None:
-                raise last_exc or RuntimeError("no input device")
+                    box["exc"] = exc
+
+            th = threading.Thread(target=_open, daemon=True)
+            th.start()
+            # 预算按候选数给：每个候选自己最多等 4 秒，全链最坏 4.5s x 候选数
+            try:
+                budget = 5.0 * max(1, len(self._candidates()))
+            except Exception:
+                budget = 10.0
+            if open_timeout > 0:
+                budget = float(open_timeout)
+            th.join(max(0.5, min(40.0, budget)))
+            if th.is_alive():
+                print("[Mic] ⚠ 打开设备超时（Windows 音频栈可能卡住了），放弃麦克风",
+                      flush=True)
+                return False
+            if "res" not in box:
+                raise box.get("exc") or RuntimeError("no input device")
+            self._stream, self._rate = box["res"]
+            self._ratio = SAMPLE_RATE / self._rate
             self.enabled = True
             if self.verbose:
+                import sounddevice as sd
                 idx = int(self._stream.device)
                 dev = sd.query_devices(idx)
                 try:

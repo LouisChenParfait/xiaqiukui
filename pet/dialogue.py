@@ -140,6 +140,9 @@ class Dialogue:
         self._turn_text_chars = 0          # 这一轮模型说了几个字（诊断用）
         self._turn_parrot = False            # 这一轮是不是在照抄提示词（背角色卡）
         self._prompt_text = ""               # 当前会话的提示词（判「照抄」用）
+        # 回声闸的**比对基准**：一般等于当前提示词；「照说这一句」时改成
+        # 去掉台词本身的角色卡（见 _line_basis）。
+        self._echo_basis = ""
         self._turn_id = 0                  # 轮次编号（打给播放器当标签）
         self.silent_turns = 0             # 「只有文字没有声音」的轮次数（诊断）
         self._barge_wait = 0              # 这一轮里被「等首个音」压住的插话帧数
@@ -206,6 +209,50 @@ class Dialogue:
             persona=self.cfg.persona, facts=self._facts(), history=self._history(),
             other_name=self.cfg.user_name, history_mode=self._history_mode())
 
+    def _card_basis(self) -> str:
+        """回声闸的比对基准：**只有角色卡**，不含事实卡、不含历史原话。
+
+        为什么不能拿整份提示词当基准：
+        1. 「照说这一句」路径（/say、MCP haru_say）会把台词原文写进情境，
+           模型把它说出来必然命中 >= 6 个字的公共子串 -> 整轮作废。
+        2. 事实卡也是提示词的一部分。她正常提到「老大明天要去北京出差」，
+           照样命中 >= 6 字 -> 一轮被当成「背角色卡」丢弃（用户只看到没反应）。
+        所以基准只留**人设那几段**：背角色卡照样抓，其它一律放过。
+        """
+        try:
+            return build_system_prompt(
+                "user_talk", "老大就在旁边，随便聊点什么",
+                persona=self.cfg.persona, facts="", history="",
+                other_name=self.cfg.user_name, history_mode=self._history_mode())
+        except Exception as exc:
+            # 兜底别再静默吞异常：上一次就是这里把一个 TypeError 藏了三天，
+            # 表现成「基准退化成整份提示词」，回声闸又开始误杀。
+            self._diag(f"回声闸基准构建失败（沿用当前提示词）：{exc}")
+            return self._prompt_text
+
+    def _line_basis(self, line: str) -> str:
+        """「照说这一句」时的回声闸比对基准：角色卡本体，但**不含台词**。
+
+        实测事故（2026-12-07）：MCP 让团团伙说「老大我在呢，天亮了」，
+        整轮被回声闸判成「照抄提示词」而作废（静音、不写记忆、不上气泡）。
+        根因是 _line_prompt 把台词原文写进了情境，于是模型把它说出来时
+        必然命中 >= 6 个字的公共子串。
+
+        修法：这条路径只用**去掉台词后的角色卡**做比对基准——
+        台词照说不算命中，背角色卡照旧抓。
+        """
+        line = (line or "").strip()
+        if not line:
+            return self._prompt_text
+        try:
+            basis = build_line_prompt(line, persona=self.cfg.persona, facts="",
+                                     history="", other_name=self.cfg.user_name)
+        except Exception:
+            return self._prompt_text
+        for form in ("\u300c%s\u300d" % line, line):
+            basis = basis.replace(form, "")
+        return basis
+
     def _line_prompt(self, line: str) -> str:
         """「照说这一句」的提示。
 
@@ -221,6 +268,7 @@ class Dialogue:
         """建会话并跑完开场预热。"""
         prompt = self._chat_prompt()
         self._prompt_text = prompt
+        self._echo_basis = self._card_basis()
         self.backend.open(prompt, reference=self.reference,
                           speak_first=self.cfg.speak_first)
         self._session_ready = True
@@ -246,7 +294,7 @@ class Dialogue:
             pass
         self._session_ready = False
 
-    def _rebuild(self, prompt: str, *, speak_first: bool):
+    def _rebuild(self, prompt: str, *, speak_first: bool, echo_basis: str | None = None):
         """重建会话（带记忆）。软重建：不丢上下文，只刷新记忆。
 
         返回新会话的第一帧。**必须 start() 之后才能 step()**：
@@ -259,6 +307,7 @@ class Dialogue:
         try:
             self.backend.open(prompt, reference=self.reference, speak_first=speak_first)
             self._prompt_text = prompt
+            self._echo_basis = prompt if echo_basis is None else echo_basis
         except Exception as exc:
             # v3.3：以前这里把异常吞掉，换角色失败时后端直接崩；
             # 现在报错 + 把旧会话换回去，至少还能继续说话。
@@ -287,7 +336,8 @@ class Dialogue:
         """把最新记忆灌回活会话。"""
         if not self._session_ready:
             return
-        frame = self._rebuild(self._chat_prompt(), speak_first=speak_first)
+        frame = self._rebuild(self._chat_prompt(), speak_first=speak_first,
+                             echo_basis=self._card_basis())
         if frame is not None:
             self._handle(frame)      # 新会话的第一帧也要过一遍门控
 
@@ -407,12 +457,13 @@ class Dialogue:
         判据：这一轮的文字和提示词有 >= 6 个字的公共子串。
         正常话最多命中 2 个字（「老大」），背卡片能命中 7 个（「是老大的小伙伴」）。
         """
-        if not text or not self._prompt_text:
+        basis = self._echo_basis or self._prompt_text
+        if not text or not basis:
             return ""
         a = "".join(ch for ch in text if ch not in _PROMPT_ECHO_PUNCT)
         if len(a) < 6:
             return ""
-        b = "".join(ch for ch in self._prompt_text if ch not in _PROMPT_ECHO_PUNCT)
+        b = "".join(ch for ch in basis if ch not in _PROMPT_ECHO_PUNCT)
         hit = longest_common_substring(a, b)
         if len(hit) >= 6:
             return hit
@@ -841,7 +892,8 @@ class Dialogue:
         self._kind = kind
         old_gap = self.cfg.turn_gap_frames
         try:
-            frame = self._rebuild(self._line_prompt(text), speak_first=True)
+            frame = self._rebuild(self._line_prompt(text), speak_first=True,
+                                 echo_basis=self._line_basis(text))
             self._forced = True
             self._allow_until = time.monotonic() + 30.0
             # 这一句不用等 6 秒静音才收尾，1.6 秒就够了
@@ -870,7 +922,8 @@ class Dialogue:
             except Exception:
                 pass
             try:
-                self._rebuild(self._chat_prompt(), speak_first=False)
+                self._rebuild(self._chat_prompt(), speak_first=False,
+                             echo_basis=self._card_basis())
             except Exception:
                 pass
             # 回到聊天会话：同样要把第一帧跑掉，否则下一次 step() 会炸
@@ -943,7 +996,8 @@ class Dialogue:
             except Exception:
                 pass
         try:
-            self._rebuild(self._chat_prompt(), speak_first=False)
+            self._rebuild(self._chat_prompt(), speak_first=False,
+                         echo_basis=self._card_basis())
             self._diag(f"已换成 人设={persona or self.cfg.persona}"
                       f" 音色={voice[0] if voice else self.cfg.persona}")
             return True

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -162,6 +163,55 @@ def test_sanitize():
             pass
 
 
+def test_factify():
+    print("")
+    print("== 事实化（122B 的短期记忆） ==")
+    from pet.factify import factify, is_question
+    from pet.memory import MemoryStore
+
+    check("陈述句事实化", factify("我明天要去北京出差") == "老大明天要去北京出差",
+          factify("我明天要去北京出差"))
+    check("句中的我也能换", factify("今天我有点累") == "老大今天有点累",
+          factify("今天我有点累"))
+    check("我们 -> 老大", factify("我们明天开会") == "老大明天开会",
+          factify("我们明天开会"))
+    check("问句不事实化", factify("今天天气怎么样？") == "", factify("今天天气怎么样？"))
+    check("带问号的也不事实化", factify("你在干嘛？") == "", factify("你在干嘛？"))
+    check("冲着团团说的不算老大的事实", factify("你今天怎么样") == "",
+          factify("你今天怎么样"))
+    check("识别疑问句", is_question("你吃饭了吗") and not is_question("我吃饱了"))
+
+    import tempfile
+    from pathlib import Path
+    tmp = Path(tempfile.gettempdir()) / "haru_factify_test.jsonl"
+    try:
+        tmp.unlink()
+    except Exception:
+        pass
+    ms = MemoryStore(tmp)
+    ms.append("user", "我明天要去北京出差")
+    ms.append("pet", "好呀老大，一路顺风")
+    g = ms.gists()
+    check("老大说的话会事实化成一条短期事实",
+          any("北京" in x for x in g), g)
+    check("模型自己的输出绝不事实化（复读闭环的根）",
+          not any("一路顺风" in x for x in g), g)
+    blk = ms.facts_block()
+    check("短期事实进了事实卡", "北京" in blk, blk)
+    check("事实卡是陈述句，不带引号", '"' not in blk and "「" not in blk, blk)
+    # TTL 这条要有确定���：0.0001s 的窗口太窄，时钟分辨率下会时灵时不灵。
+    time.sleep(0.02)
+    check("超时的短期事实会被丢掉", ms.gists(max_age=0.005) == [],
+          ms.gists(max_age=0.005))
+
+    ms2 = MemoryStore(tmp, recent_facts=False)
+    check("--no-recent-facts 能整个关掉", ms2.gists() == [], ms2.gists())
+    try:
+        tmp.unlink()
+    except Exception:
+        pass
+
+
 def test_history_mode():
     print("")
     print("== 记忆注入策略（122B 复读的根因）==")
@@ -208,7 +258,8 @@ def test_prompt_echo_guard():
     print("")
     print("== 提示词回声（背角色卡）==")
     from pet.backend import MockBackend
-    from pet.card import build_system_prompt
+    from pet.card import (HISTORY_MODE_FACTS, build_line_prompt,
+                          build_system_prompt)
     from pet.dialogue import Dialogue, DialogueConfig
 
     d = Dialogue(backend=MockBackend(), memory=None,
@@ -225,6 +276,37 @@ def test_prompt_echo_guard():
                  "今天天气不错呢", "我在这儿陪着你呢"):
         check("正常话不误杀：%s" % good, d._looks_like_prompt_echo(good) == "",
               d._looks_like_prompt_echo(good))
+
+    # --- 2026-12-07 真机事故：/say 说的那句被回声闸整轮作废 ---
+    # 根因：_line_prompt 把台词原文写进提示词，模型说出来必然命中 >= 6 字。
+    line = "老大我在呢，天亮了"
+    d._prompt_text = build_line_prompt(line, persona="tuan")
+    d._echo_basis = d._line_basis(line)
+    check("台词不被当照抄（/say 路径）",
+          d._looks_like_prompt_echo(line) == "",
+          d._looks_like_prompt_echo(line))
+    check("台词基准里已经没有台词本身",
+          line.replace("，", "") not in d._echo_basis.replace("，", ""),
+          d._echo_basis)
+    check("台词路径仍能抓背角色卡",
+          d._looks_like_prompt_echo(bad) != "",
+          d._looks_like_prompt_echo(bad))
+
+    # --- 事实卡/历史原话不该算「照抄提示词」 ---
+    # 她正常提到老大明天的安排，不该整轮被丢弃。
+    d2 = Dialogue(backend=MockBackend(), memory=None,
+                  config=DialogueConfig(persona="tuan"))
+    d2._prompt_text = build_system_prompt(
+        "user_talk", "老大就在旁边", persona="tuan",
+        facts="老大明天要去北京出差", history="",
+        history_mode=HISTORY_MODE_FACTS)
+    d2._echo_basis = d2._card_basis()
+    check("事实卡不算照抄",
+          d2._looks_like_prompt_echo("老大明天要去北京出差") == "",
+          d2._looks_like_prompt_echo("老大明天要去北京出差"))
+    check("背角色卡照样抓（事实卡在场时）",
+          d2._looks_like_prompt_echo(bad) != "",
+          d2._looks_like_prompt_echo(bad))
 
 
 def test_backend():
@@ -987,6 +1069,7 @@ def main() -> int:
     test_card()
     test_memory()
     test_sanitize()
+    test_factify()
     test_history_mode()
     test_prompt_echo_guard()
     test_backend()

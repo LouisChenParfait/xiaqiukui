@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .factify import factify
 from .sanitize import is_gibberish, worth_remembering
 
 SPEAKER_LABEL = {"pet": "团团", "user": "老大", "agent": "外面的 agent"}
@@ -77,10 +78,15 @@ class MemoryStore:
     """追加式分层记忆。"""
 
     def __init__(self, path: str | Path | None = None, *, max_recent: int = 12,
-                 max_bytes: int = 4 * 1024 * 1024):
+                 max_bytes: int = 4 * 1024 * 1024,
+                 recent_facts: bool = True, gist_ttl: float = 1800.0):
         self.path = Path(path) if path is not None else default_memory_path()
         self.max_recent = max(1, int(max_recent))
         self.max_bytes = max_bytes
+        # 「事实化」的短期记忆：老大刚说的话改写成陈述句，
+        # 当事实卡喂进去（122B 只给事实卡不给原话，见 pet/card.py）。
+        self.recent_facts = bool(recent_facts)
+        self.gist_ttl = float(gist_ttl)
         self._buffer: list[dict[str, Any]] = []
         self._loaded = False
         self.skipped: list[tuple[str, str]] = []   # 被净化挡下的发言（诊断用）
@@ -165,6 +171,14 @@ class MemoryStore:
         if speaker == "user":
             for fact in extract_facts(text):
                 self.add_fact(fact)
+            # 再顺手「事实化」一句：改写成陈述句，给 122B 当短期记忆。
+            # 只改写老大说的话，模型自己的输出永远不回灌（复读闭环的根）。
+            if self.recent_facts:
+                gist = factify(text)
+                if gist and gist not in self.facts():
+                    self._buffer.append({"ts": time.time(), "type": "gist",
+                                         "text": gist})
+                    self._flush()
         return rec
 
     def add_fact(self, text: str) -> None:
@@ -231,9 +245,40 @@ class MemoryStore:
             lines.append(f"{speaker}：{text}")
         return "\n".join(lines)
 
-    def facts_block(self, max_facts: int = 8) -> str:
+    def gists(self, max_n: int = 3, max_age: float | None = None) -> list[str]:
+        """最近「事实化」出来的短期事实（超时的不要）。
+
+        它们是**关于老大**的陈述，不是对话原话，
+        所以给 122B 也不会诱发复读（实验里唯一不复读的一组就是「只给事实卡」）。
+        """
+        if not self.recent_facts:
+            return []
+        ttl = self.gist_ttl if max_age is None else float(max_age)
+        now = time.time()
+        out: list[str] = []
+        for r in self._all():
+            if r.get("type") != "gist":
+                continue
+            try:
+                ts = float(r.get("ts") or 0.0)
+            except (TypeError, ValueError):
+                ts = 0.0
+            if ttl > 0 and now - ts > ttl:
+                continue
+            txt = str(r.get("text") or "").strip()
+            if txt:
+                out.append(txt)
+        return out[-max(0, int(max_n)):]
+
+    def facts_block(self, max_facts: int = 8, *, include_gists: bool = True,
+                    max_gists: int = 3) -> str:
         facts = self.facts()[-max(0, max_facts):]
-        return "\n".join(f"- {f}" for f in facts)
+        lines = [f"- {f}" for f in facts]
+        if include_gists:
+            for g in self.gists(max_gists):
+                if g not in facts:
+                    lines.append(f"- {g}")
+        return "\n".join(lines)
 
     def summary(self, max_turns: int = 6) -> str:
         """兼容 v1 接口：等价于 history_block。"""

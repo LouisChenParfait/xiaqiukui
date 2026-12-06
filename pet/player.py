@@ -134,25 +134,162 @@ class AudioPlayer:
         self._gain_step = 0.0   # >0 表示每帧向目标靠近这么多
         # 真正播出去的波形（带时刻），回声检测要拿它当参考
         self._played: deque[tuple[float, object]] = deque(maxlen=96)
+        self._out_rate = SAMPLE_RATE      # 输出设备实际采样率（不等于 24k 时要重采样）
+        self._out_channels = 1
+        self._rs_buf = None               # 重采样跨帧缓冲
 
-    def start(self) -> bool:
+    # 走 Windows 音频服务（Audiosrv）托管的 host api：端点由服务端点构建器
+    # 维护，服务挂掉时打开设备会**永久卡住**（不抛异常，就是挂着）。
+    _SERVICE_APIS = ("MME", "Windows WASAPI", "Windows DirectSound")
+
+    def _candidates(self):
+        """(设备索引, 采样率, 声道数) 候选组合。
+
+        默认输出设备的 24kHz（MME 会自己重采样，时间轴才对）
+        -> 设备原生率（回调里线性重采样）
+        -> **同名设备的其它 host api 副本**（MME 挂了还有 WASAPI / DirectSound）。
+
+        实测（2026-12-07，Audiosrv 崩溃后半残期）：
+          MME #11 @24000 -> Device unavailable（这台的 MME 只认 44100）
+          MME #11 @44100 -> OK
+          WASAPI #37 @48000 -> Invalid sample rate
+          WASAPI #41 @48000 -> OK
+          DirectSound #28 -> OK
+        所以候选必须**按采样率铺开**，不能只试 24k。
+        """
+        import sounddevice as sd
+        out = []
+        try:
+            dev = sd.default.device[1]
+        except Exception:
+            dev = None
+        name = None
+        if dev is not None:
+            try:
+                info = sd.query_devices(dev)
+                name = info.get("name")
+                native = int(info.get("default_samplerate") or 0)
+                out.append((dev, SAMPLE_RATE, 1))
+                if native and native != SAMPLE_RATE:
+                    out.append((dev, native, 1))
+            except Exception:
+                pass
+        if name:
+            try:
+                for d in sd.query_devices():
+                    if (d.get("max_output_channels") or 0) <= 0:
+                        continue
+                    if d.get("name") != name or d["index"] == dev:
+                        continue
+                    nat = int(d.get("default_samplerate") or 0)
+                    if nat:
+                        out.append((d["index"], nat, 1))
+            except Exception:
+                pass
+        return out
+
+    def _try_open(self, dev, rate, ch, timeout=4.0):
+        """在独立线程里试开；卡住就放弃。
+
+        返回 (状态, 流)：状态是 ok / err / timeout。
+        timeout 和 err 必须分开：卡住说明**音频服务**死了（同一层的其它候选
+        也会卡），这时不该再一个个试下去，直接跳到 WDM-KS 层。
+        """
+        import sounddevice as sd
+        box: dict = {}
+
+        def work() -> None:
+            try:
+                st = sd.OutputStream(samplerate=rate, channels=ch, dtype="float32",
+                                     callback=self._callback, blocksize=FRAME_SAMPLES)
+                st.start()
+                box["st"] = st
+            except Exception as exc:
+                box["exc"] = exc
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(max(0.5, float(timeout)))
+        if th.is_alive():
+            return "timeout", None
+        if "st" in box:
+            return "ok", box["st"]
+        return "err", None
+
+    def _open_stream(self):
+        cands = self._candidates()
+        if not cands:
+            raise RuntimeError("no output device")
+        for dev, rate, ch in cands:
+            status, st = self._try_open(dev, rate, ch)
+            if st is not None:
+                return st, rate, ch
+            if status == "timeout":
+                # 音频服务卡死：这一层剩下的候选都会卡，别一个个耗下去
+                break
+        raise RuntimeError("no output device (all candidates failed or timed out)")
+
+    def start(self, open_timeout: float = 0.0) -> bool:
+        """开输出。**必须带超时**：Windows 音频栈抽风时打开设备会永远不返回。"""
         try:
             import numpy as np
-            import sounddevice as sd
-            self._stream = sd.OutputStream(
-                samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-                callback=self._callback, blocksize=FRAME_SAMPLES,
-            )
-            self._stream.start()
+            box: dict = {}
+
+            def _open() -> None:
+                try:
+                    box["res"] = self._open_stream()
+                except Exception as exc:
+                    box["exc"] = exc
+
+            th = threading.Thread(target=_open, daemon=True)
+            th.start()
+            try:
+                budget = 5.0 * max(1, len(self._candidates()))
+            except Exception:
+                budget = 10.0
+            if open_timeout > 0:
+                budget = float(open_timeout)
+            th.join(max(0.5, min(40.0, budget)))
+            if th.is_alive():
+                if self.verbose:
+                    print("[AudioPlayer] ⚠ 打开输出设备超时（Windows 音频栈可能卡住了）",
+                          flush=True)
+                self.enabled = False
+                return False
+            if "res" not in box:
+                raise box.get("exc") or RuntimeError("no output device")
+            self._stream, rate, ch = box["res"]
+            self._out_rate = rate
+            self._out_channels = ch
             self.enabled = True
+            if self.verbose:
+                tail = "" if rate == SAMPLE_RATE else f"（设备原生 {rate}Hz）"
+                print(f"[AudioPlayer] 就绪：{rate}Hz {ch}ch{tail}", flush=True)
         except Exception as exc:
             if self.verbose:
-                print(f"[AudioPlayer] 不可用：{exc}")
+                print(f"[AudioPlayer] 不可用：{exc}", flush=True)
             self.enabled = False
             return False
         self._thread = threading.Thread(target=self._pump, daemon=True, name="audio-player")
         self._thread.start()
         return True
+
+    def _resample(self, data, frames):
+        """24kHz -> 设备原生采样率的线性重采样（带跨帧缓冲）。
+
+        设备只认原生率时（比如 WASAPI 的 48k），不重采样声音会快一倍。
+        """
+        import numpy as np
+        buf = np.asarray(data, dtype=np.float32)
+        if self._rs_buf is not None and len(self._rs_buf):
+            buf = np.concatenate((self._rs_buf, buf))
+        need = int(round(frames * SAMPLE_RATE / float(self._out_rate)))
+        if len(buf) < need:
+            buf = np.concatenate((buf, np.zeros(need - len(buf), dtype=np.float32)))
+        src = np.arange(need, dtype=np.float64) * (SAMPLE_RATE / float(self._out_rate))
+        out = np.interp(src, np.arange(len(buf), dtype=np.float64), buf).astype(np.float32)
+        self._rs_buf = buf[need:]
+        return out
 
     def _callback(self, outdata, frames, time, status):
         try:
@@ -171,6 +308,8 @@ class AudioPlayer:
         else:
             data, tag = item, None
         self._playing = True
+        if self._out_rate != SAMPLE_RATE:
+            data = self._resample(data, frames)
         n = min(len(data), frames)
         outdata[:n, 0] = data[:n]
         self.played_samples += n

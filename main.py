@@ -143,6 +143,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--history-mode", default="auto",
                     choices=["auto", "facts", "quote", "narrate"],
                     help="记忆怎么进提示词。auto = 122B 只给事实卡（默认），4B 给带引号的原话")
+    ap.add_argument("--no-recent-facts", action="store_true",
+                    help="关掉「事实化」的短期记忆（老大刚说的话改写成陈述句当事实卡）。"
+                         "怀疑她复读就加这个")
     ap.add_argument("--port", type=int, default=8999, help="UI/SSE 端口")
     ap.add_argument("--agent-port", type=int, default=27420, help="HTTP MCP 端口")
     ap.add_argument("--no-agent", action="store_true", help="不启动 HTTP MCP server")
@@ -369,8 +372,9 @@ def main() -> int:
           f"| 性格 {spec['persona']} | 音色 {spec['voice']}", flush=True)
     from pet.player import AudioPlayer
 
-    memory = MemoryStore(args.memory)
-    print(f"[main] 记忆文件：{memory.path}", flush=True)
+    memory = MemoryStore(args.memory, recent_facts=not args.no_recent_facts)
+    print(f"[main] 记忆文件：{memory.path}"
+          f"（事实化短期记忆：{'开' if memory.recent_facts else '关'}）", flush=True)
 
     srv = serve_ui(args.port)
     print(f"[main] 桌宠页面 http://127.0.0.1:{args.port}/pet.html", flush=True)
@@ -505,8 +509,11 @@ def main() -> int:
     mic = MicInput(threshold=args.vad_threshold, device=dev, verbose=True,
                      gain=args.mic_gain, agc=not args.no_agc)
     if not mic.start():
-        print("[main] 麦克风不可用，退出", flush=True)
-        return 1
+        # 麦克风坏了不等于宠物该下线：agent / MCP / 桌面页照样能叫她说话。
+        # 只有「听不到你说话」这一项没了。
+        print("[main] ⚠ 麦克风不可用，继续跑（她还能被 agent / MCP 叫起来说话，"
+              "但听不到你说话；插上麦克风或修好音频设备后重启即可）", flush=True)
+        mic = None
 
     import numpy as np
     silence = np.zeros(3200, dtype=np.float32)
@@ -517,7 +524,7 @@ def main() -> int:
         player.start()
     # 模型加载期间麦克风一直在录，队列里积压的是几分钟前的旧声音：
     # 丢掉它们，否则她要「按旧声音回答」，而且麦克风会一直慢 1~2 秒。
-    dropped = mic.flush()
+    dropped = mic.flush() if mic is not None else 0
     if dropped:
         print(f"[main] 清掉加载期间积压的 {dropped} 帧麦克风音频（麦克风延迟归零）",
               flush=True)
@@ -558,7 +565,11 @@ def main() -> int:
             if dialogue.has_pending():
                 dialogue.apply_pending()
 
-            item = mic.read(timeout=0.5)
+            if mic is not None:
+                item = mic.read(timeout=0.5)
+            else:
+                item = None
+                time.sleep(0.2)
             if item is None:
                 feed, voiced, rms, t_cap = silence, False, 0.0, None
             else:
@@ -568,7 +579,7 @@ def main() -> int:
             # 主循环被卡住过（模型加载、软重建要重建整个会话）时，麦克风队列
             # 会积压旧帧：她会「按两秒前的旧声音回答」，而且麦克风延迟要
             # 十几分钟才排空。延迟一大就把积压丢掉（正在说的那帧已经进模型了）。
-            if dialogue.mic_lag > 800.0:
+            if mic is not None and dialogue.mic_lag > 800.0:
                 n = mic.flush()
                 if n:
                     print(f"[main] 清掉积压的 {n} 帧麦克风音频"
@@ -576,7 +587,7 @@ def main() -> int:
 
             # 实时电平表：一秒一行，调试麦克风最直观
             mic_frames += 1
-            if mic_frames % 8 == 0:
+            if mic is not None and mic_frames % 8 == 0:
                 info = mic.level_info()
                 print(f"[mic] rms={info['rms']:.5f} 底噪={info['floor']:.5f} "
                       f"信噪={info['snr']:.1f}x 增益x{info['gain']:.0f} | "
@@ -616,7 +627,8 @@ def main() -> int:
             dialogue.stop()
         except Exception:
             pass
-        mic.stop()
+        if mic is not None:
+            mic.stop()
         player.stop()
         if agent is not None:
             agent.stop()
