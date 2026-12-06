@@ -35,6 +35,7 @@ import logging
 import os
 import queue
 import sys
+import threading
 import time
 import warnings
 from pathlib import Path
@@ -503,25 +504,28 @@ def main() -> int:
             time.sleep(1.2)
         return 0
 
-    # ---- 麦克风
+    # ---- 麦克风 + 输出（顺序很重要，见 pet/audio_recovery.py）
     from pet.mic import MicInput
+    from pet.audio_recovery import AudioRecovery
     dev = _pick_mic(args)
-    mic = MicInput(threshold=args.vad_threshold, device=dev, verbose=True,
-                     gain=args.mic_gain, agc=not args.no_agc)
-    if not mic.start():
-        # 麦克风坏了不等于宠物该下线：agent / MCP / 桌面页照样能叫她说话。
-        # 只有「听不到你说话」这一项没了。
-        print("[main] ⚠ 麦克风不可用，继续跑（她还能被 agent / MCP 叫起来说话，"
-              "但听不到你说话；插上麦克风或修好音频设备后重启即可）", flush=True)
-        mic = None
+
+    def _make_mic():
+        return MicInput(threshold=args.vad_threshold, device=dev, verbose=True,
+                        gain=args.mic_gain, agc=not args.no_agc)
+
+    # 先输出、后麦克风：本机上 WDM-KS 麦克风会独占并封掉所有输出端点，
+    # 先开麦克风的话播放器就再也开不了（有字没声）。详见 pet/audio_recovery.py。
+    audio = AudioRecovery(player, _make_mic)
+    mic = audio.start()
 
     import numpy as np
     silence = np.zeros(3200, dtype=np.float32)
 
     print("[main] 加载模型，跑开场预热…", flush=True)
     dialogue.start()
-    if not player.enabled:
-        player.start()
+    # 输出开不了就后台退避重试：Windows 音频服务恢复后自动接管。
+    audio.start_retry()
+
     # 模型加载期间麦克风一直在录，队列里积压的是几分钟前的旧声音：
     # 丢掉它们，否则她要「按旧声音回答」，而且麦克风会一直慢 1~2 秒。
     dropped = mic.flush() if mic is not None else 0
@@ -623,6 +627,10 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\n[main] 退出", flush=True)
     finally:
+        try:
+            audio.stop()
+        except Exception:
+            pass
         try:
             dialogue.stop()
         except Exception:

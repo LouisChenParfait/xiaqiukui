@@ -159,6 +159,20 @@ class AudioPlayer:
         """
         import sounddevice as sd
         out = []
+        seen = set()
+
+        def _add(dev, rate):
+            key = (int(dev), int(rate))
+            if key in seen:
+                return
+            seen.add(key)
+            out.append((int(dev), int(rate), 1))
+
+        devs = []
+        try:
+            devs = list(sd.query_devices())
+        except Exception:
+            devs = []
         try:
             dev = sd.default.device[1]
         except Exception:
@@ -169,23 +183,36 @@ class AudioPlayer:
                 info = sd.query_devices(dev)
                 name = info.get("name")
                 native = int(info.get("default_samplerate") or 0)
-                out.append((dev, SAMPLE_RATE, 1))
+                _add(dev, SAMPLE_RATE)
                 if native and native != SAMPLE_RATE:
-                    out.append((dev, native, 1))
+                    _add(dev, native)
             except Exception:
                 pass
         if name:
             try:
-                for d in sd.query_devices():
+                for d in devs:
                     if (d.get("max_output_channels") or 0) <= 0:
                         continue
                     if d.get("name") != name or d["index"] == dev:
                         continue
                     nat = int(d.get("default_samplerate") or 0)
                     if nat:
-                        out.append((d["index"], nat, 1))
+                        _add(d["index"], nat)
             except Exception:
                 pass
+        # **兜底：任意可用的输出设备**（不限名字）。
+        # Audiosrv 崩溃后半残期，设备列表会缩水到只剩 WDM-KS（33 个），
+        # 而默认输出设备可能整个消失 -> 上面一个候选都拿不到。
+        # 这个时候宁可开到 Realtek / NVIDIA 上去，也不要没有声音。
+        try:
+            for d in devs:
+                if (d.get("max_output_channels") or 0) <= 0:
+                    continue
+                nat = int(d.get("default_samplerate") or 0)
+                if nat:
+                    _add(d["index"], nat)
+        except Exception:
+            pass
         return out
 
     def _try_open(self, dev, rate, ch, timeout=4.0):
@@ -193,7 +220,7 @@ class AudioPlayer:
 
         返回 (状态, 流)：状态是 ok / err / timeout。
         timeout 和 err 必须分开：卡住说明**音频服务**死了（同一层的其它候选
-        也会卡），这时不该再一个个试下去，直接跳到 WDM-KS 层。
+        也会卡），这时不该再一个个试下去，直接放弃这次尝试。
         """
         import sounddevice as sd
         box: dict = {}
@@ -220,17 +247,25 @@ class AudioPlayer:
         cands = self._candidates()
         if not cands:
             raise RuntimeError("no output device")
+        timeouts = 0
         for dev, rate, ch in cands:
             status, st = self._try_open(dev, rate, ch)
             if st is not None:
                 return st, rate, ch
             if status == "timeout":
-                # 音频服务卡死：这一层剩下的候选都会卡，别一个个耗下去
-                break
+                # 音频服务卡死：这一批候选都会卡，别一个个耗下去。
+                # 但不同 host api 的端点可能状态不同，所以最多放弃两批。
+                timeouts += 1
+                if timeouts >= 2:
+                    break
         raise RuntimeError("no output device (all candidates failed or timed out)")
 
-    def start(self, open_timeout: float = 0.0) -> bool:
-        """开输出。**必须带超时**：Windows 音频栈抽风时打开设备会永远不返回。"""
+    def start(self, open_timeout: float = 0.0, *, quiet: bool = False) -> bool:
+        """开输出。**必须带超时**：Windows 音频栈抽风时打开设备会永远不返回。
+
+        quiet=True 时不打印失败信息（后台重试线程用：
+        Audiosrv 崩溃期间每 5 秒失败一次，不该刷一屏日志）。
+        """
         try:
             import numpy as np
             box: dict = {}
@@ -251,12 +286,15 @@ class AudioPlayer:
                 budget = float(open_timeout)
             th.join(max(0.5, min(40.0, budget)))
             if th.is_alive():
-                if self.verbose:
+                if self.verbose and not quiet:
                     print("[AudioPlayer] ⚠ 打开输出设备超时（Windows 音频栈可能卡住了）",
                           flush=True)
                 self.enabled = False
                 return False
             if "res" not in box:
+                if quiet:
+                    self.enabled = False
+                    return False
                 raise box.get("exc") or RuntimeError("no output device")
             self._stream, rate, ch = box["res"]
             self._out_rate = rate
@@ -266,7 +304,7 @@ class AudioPlayer:
                 tail = "" if rate == SAMPLE_RATE else f"（设备原生 {rate}Hz）"
                 print(f"[AudioPlayer] 就绪：{rate}Hz {ch}ch{tail}", flush=True)
         except Exception as exc:
-            if self.verbose:
+            if self.verbose and not quiet:
                 print(f"[AudioPlayer] 不可用：{exc}", flush=True)
             self.enabled = False
             return False
