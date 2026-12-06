@@ -69,6 +69,10 @@ class BaseBackend:
         self.eop_bias = eop_bias
         self._session = None
         self._reference = None
+        # 重建会话要用的东西（上下文溢出时换新会话用）
+        self._system_prompt = None
+        self._reference_arg = None
+        self._speak_first = True
         self.gate: SpeechGate | None = None
         self.silent_tokens: frozenset[int] = frozenset()
 
@@ -94,6 +98,10 @@ class BaseBackend:
     def open(self, system_prompt: str, reference: Any = None, *,
              speak_first: bool = True) -> None:
         self._ensure()
+        # 记下重建会话要用的东西：上下文溢出时靠它换一个新会话
+        self._system_prompt = system_prompt
+        self._reference_arg = reference
+        self._speak_first = bool(speak_first)
         from haru import DuplexConfig, DuplexSession
         cfg = DuplexConfig(speak_first=speak_first, eop_bias=self.eop_bias,
                            max_frames=self.max_frames, seed=self.seed,
@@ -113,9 +121,31 @@ class BaseBackend:
                      done=bool(getattr(f, "done", False)), token=getattr(f, "token", None))
 
     def step(self, user_audio: Any) -> Frame:
-        f = self._session.step(user_audio)
+        try:
+            f = self._session.step(user_audio)
+        except RuntimeError as exc:
+            if "longer than the context" not in str(exc):
+                raise
+            # 真机事故（2026-12-07 04:04）：会话聊过 32k 上下文，
+            # haru_llama 直接抛 RuntimeError，一帧就把**整个后端**带崩 ——
+            # 后端死了，桌宠还站着但没脑子也没声音。
+            # 这里换一个全新会话继续（对话历史清零），不许把后端带走。
+            self._reset_after_overflow()
+            f = self._session.step(user_audio)
         return Frame(audio=getattr(f, "audio", None), text=getattr(f, "text", "") or "",
                      done=bool(getattr(f, "done", False)), token=getattr(f, "token", None))
+
+    def _reset_after_overflow(self) -> None:
+        """上下文溢出后重开一个会话。"""
+        prompt = getattr(self, "_system_prompt", None)
+        if not prompt:
+            raise RuntimeError("上下文溢出，但没有可用来重建的 system prompt")
+        print("[backend] 会话超过上下文上限（32k），重开一个新会话继续"
+              "（对话历史清零，人设和事实还在）", flush=True)
+        self.open(prompt, reference=getattr(self, "_reference_arg", None),
+                  speak_first=False)
+        # 新会话必须先 start()，否则下一帧 step() 会抛 "call start() first"
+        self.start()
 
     def close(self) -> None:
         self._session = None

@@ -40,6 +40,16 @@ def is_loopback(name: str) -> bool:
     return any(h.lower() in low for h in LOOPBACK_HINTS)
 
 
+def wdm_ks_inputs() -> list[dict]:
+    """WDM-KS 输入设备（USB 声卡就是这种）。
+
+    WDM-KS 只能用**非阻塞**（回调）方式打开：blocksize 走阻塞 API 会直接
+    报 "Blocking API not supported yet"（实测）。所以它既不能被下面那个
+    探针批量探测，也不能和别的设备一起并行独占。
+    """
+    return [d for d in list_input_devices() if "WDM-KS" in d["hostapi"]]
+
+
 def list_input_devices() -> list[dict]:
     """列出所有带输入通道的设备（含编号、Host API、是否回环）。"""
     import sounddevice as sd
@@ -143,6 +153,13 @@ def probe_input_devices(seconds: float = 2.0, *, exclude_loopback: bool = True,
     所以每个设备一个线程并行开，并给开设备这一段一个总时间预算。
     """
     devs = [d for d in list_input_devices() if not (exclude_loopback and d["loopback"])]
+    # WDM-KS 一律不参与探针：
+    #   1) blocksize 走阻塞 API 根本开不了（"Blocking API not supported yet"）；
+    #   2) 它是独占端点，并行开它会把**同设备的输出端点**一起封掉，
+    #      结果是探针跑完，输出和麦克风在同一个进程里都再也开不了
+    #      （真机事故：2026-12-07 07:47 后端启动后同时失去麦克风和声音）。
+    # 它的电平由 _wdm_ks_inputs() 那条路单独处理。
+    devs = [d for d in devs if "WDM-KS" not in d["hostapi"]]
     devs = devs[:max_devices]
     if not devs:
         return []
@@ -256,6 +273,15 @@ class MicInput:
         except Exception:
             devs = []
         name = None
+        if self.device is None:
+            # 没指定设备：走 WDM-KS（USB 声卡就是这种）。它开不了阻塞 API，
+            # _try_open 用的是 blocksize=1600 的回调方式，所以能开。
+            # 优先带 "USB" 的（真麦克风），再退到其它 WDM-KS 输入。
+            wd = wdm_ks_inputs()
+            wd.sort(key=lambda d: 0 if "USB" in d["name"].upper() else 1)
+            for d in wd:
+                out.append((d["index"], d["rate"]))
+            return out
         if self.device is not None:
             try:
                 info = sd.query_devices(self.device)

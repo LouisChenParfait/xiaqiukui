@@ -100,6 +100,11 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--list-backends", action="store_true")
     ap.add_argument("--list-mics", action="store_true", help="列出所有输入设备后退出")
     ap.add_argument("--mic-device", default=None, help="麦克风设备号或名字片段")
+    ap.add_argument("--mic-probe", dest="mic_probe", action="store_true",
+                    help="启动时做 2 秒声音自检并自动挑麦克风。"
+                         "默认**关**：探针会并行独占开十几个输入设备，"
+                         "在这台机器上会把输出端点一起封掉，"
+                         "跑完探针后同进程里声音和麦克风都开不了。")
     ap.add_argument("--no-mic-probe", dest="mic_probe", action="store_false")
     ap.add_argument("--mic-probe-seconds", type=float, default=2.0)
     ap.add_argument("--vad-threshold", type=float, default=0.008)
@@ -579,7 +584,19 @@ def main() -> int:
             else:
                 feed, voiced, rms = item[0], item[1], item[2]
                 t_cap = item[3] if len(item) > 3 else None
-            dialogue.feed(feed, voiced, rms, t_cap)
+            try:
+                dialogue.feed(feed, voiced, rms, t_cap)
+            except Exception as exc:
+                # 单帧出错**不许**把整个后端带崩。真机事故：会话超 32k
+                # 上下文时 haru_llama 抛 RuntimeError，直接冒到顶层 ->
+                # 后端凌晨 4 点就没了，桌宠还站着但没脑子也没声音。
+                print(f"[main] ⚠ 这一帧出错（{exc}），重建会话继续", flush=True)
+                try:
+                    dialogue.soft_rebuild(speak_first=False)
+                except Exception as exc2:
+                    print(f"[main] ⚠ 重建会话也失败：{exc2}", flush=True)
+                    time.sleep(1.0)
+                continue
             # 主循环被卡住过（模型加载、软重建要重建整个会话）时，麦克风队列
             # 会积压旧帧：她会「按两秒前的旧声音回答」，而且麦克风延迟要
             # 十几分钟才排空。延迟一大就把积压丢掉（正在说的那帧已经进模型了）。
