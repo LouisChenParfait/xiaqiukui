@@ -387,7 +387,9 @@ def main() -> int:
         act = {"happy": "naughty", "sleep": "idle_long", "pet": "back_online",
                "angry": "gpu_hot"}.get(ev.action, "")
         if ev.text:
-            emit(ev.text, kind)
+            emit(ev.text, kind, state=str(ev.status or ""))
+        elif ev.status:
+            emit("", "", state=str(ev.status or ""))
         if ev.status == "done":
             say_q.put((ev.text or "任务完成啦！", "agent_say"))
         elif ev.status == "error":

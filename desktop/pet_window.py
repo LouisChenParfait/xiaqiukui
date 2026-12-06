@@ -52,7 +52,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))          # 用得到 pet.characters（角色清单）
 from tray import (CMD_CHARACTER_BASE, CMD_OPEN_SELECTOR, CMD_PERSONA_BASE,  # noqa: E402
                   CMD_QUIT, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_CLICKTHROUGH,
-                  CMD_TOGGLE_MUTE, CMD_TOGGLE_VISIBLE, CMD_VOICE_BASE, TrayIcon,
+                  CMD_TOGGLE_MUTE, CMD_TOGGLE_RENDERER, CMD_TOGGLE_VISIBLE,
+                  CMD_VOICE_BASE, TrayIcon,
                   autostart_enabled, load_config, save_config, set_autostart,
                   show_popup_menu)
 LAYERS = ROOT / "ui" / "assets" / "boy" / "layers"
@@ -218,6 +219,8 @@ class State:
         self.visible = True      # 托盘菜单可以临时把它藏起来
         self.click_through = True
         self.muted = False
+        self.agent_state = ""      # agent 状态（working/done/error…），参数化渲染的情绪输入
+        self.agent_state_at = 0.0  # 最后一次收到 agent 状态的时刻
         self.tray = None
         self.on_menu = None      # 托盘菜单命令回调
 
@@ -746,6 +749,28 @@ class Renderer:
         return canvas
 
 
+class ParamPetRenderer:
+    """参数化渲染器的窗口侧适配层。
+
+    接口和精灵表 Renderer 完全一样（render(t, st) -> Image），
+    所以桌宠窗口可以随时在两版之间切换做对照——原图集 fallback 永远留着。
+
+    渲染内容：PAD 连续情绪 -> SDF 图元实时计算绘制（无贴图）。
+    """
+
+    def __init__(self, seed: int = 42):
+        from param.renderer import ParamRenderer
+        self.impl = ParamRenderer(STAGE_W, STAGE_H, seed=seed)
+        self.sprite_id = ""
+
+    def set_sprite(self, sprite_id: str) -> bool:
+        """参数化形象不依赖精灵表，换形象请求直接忽略。"""
+        return False
+
+    def render(self, t: float, st: State) -> Image.Image:
+        return self.impl.render(t, st)
+
+
 # ---------------------------------------------------------------- SSE 客户端
 def _sse_listener(url: str, st: State, on_data, stop: threading.Event):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -797,6 +822,12 @@ def on_event(obj, st: State):
     if text:
         st.bubble_text = text
         st.bubble_until = time.time() + 5.0
+    # agent 状态：参数化渲染版靠它决定情绪（PAD 目标值）。
+    # 只有非空才覆盖，普通聊天消息不会把状态清掉。
+    s = str(obj.get("state") or "").strip()
+    if s:
+        st.agent_state = s
+        st.agent_state_at = time.time()
 
 
 # ---------------------------------------------------------------- 身上右键菜单
@@ -1019,6 +1050,9 @@ def main() -> int:
                     help="精灵表目录覆盖（默认 ui/assets/pixelkid，16 位像素萌娃）")
     ap.add_argument("--no-sprite", dest="sprite", action="store_false",
                     help="不用精灵表，退回分层立绘")
+    ap.add_argument("--renderer", choices=("sprite", "param"), default="sprite",
+                    help="渲染方式：sprite=原图集（默认，托盘可随时切换），"
+                         "param=参数化程序渲染（情绪实时计算，无贴图）")
     ap.add_argument("--self-test", action="store_true", help="建窗渲染 3 帧后自动退出")
     ap.add_argument("--seconds", type=float, default=0.0, help="运行多少秒后自动退出（0=常驻）")
     ap.add_argument("--no-hooks", action="store_true",
@@ -1074,6 +1108,16 @@ def main() -> int:
             if _alt.exists():
                 sprite_arg = str(_alt)
     renderer = Renderer(args.layers, sprite_arg)
+    # 两套渲染器共存，随时对照切换；原图集永远留着当 fallback
+    rend = {"mode": args.renderer, "param": None}
+    if rend["mode"] == "param":
+        try:
+            rend["param"] = ParamPetRenderer()
+            print("[桌宠] 参数化渲染已启用：情绪由 PAD 连续参数实时绘制（无贴图）。",
+                  flush=True)
+        except Exception as exc:
+            print(f"[桌宠] 参数化渲染启动失败，回退精灵表：{exc}", flush=True)
+            rend["mode"] = "sprite"
 
     # ---- 托盘 / 右键菜单 / 开机自启 / 位置持久化
     st.click_through = bool(cfg.get("click_through", True))
@@ -1104,6 +1148,20 @@ def main() -> int:
             except Exception:
                 pass
             print(f"[桌宠] 静音 {'开' if st.muted else '关'}", flush=True)
+        elif cmd == CMD_TOGGLE_RENDERER:
+            if rend["mode"] == "param":
+                rend["mode"] = "sprite"
+            else:
+                if rend["param"] is None:
+                    try:
+                        rend["param"] = ParamPetRenderer()
+                    except Exception as exc:
+                        print(f"[桌宠] 参数化渲染启动失败：{exc}", flush=True)
+                        return
+                rend["mode"] = "param"
+            print(f"[桌宠] 渲染方式："
+                  f"{'参数化（实时绘制）' if rend['mode'] == 'param' else '精灵表（图集）'}",
+                  flush=True)
         elif cmd == CMD_QUIT:
             st.quit = True
 
@@ -1114,6 +1172,7 @@ def main() -> int:
                         state_provider=lambda: {"visible": st.visible,
                                                 "click_through": st.click_through,
                                                 "muted": st.muted,
+                                                "param_renderer": rend["mode"] == "param",
                                                 "autostart": autostart_enabled()})
         if tray.create():
             st.tray = tray
@@ -1153,9 +1212,14 @@ def main() -> int:
             _follow_cursor_screen(st)
             if st.quit:
                 break
-            # 客户换了形象 -> 重载精灵表（不用重启窗口）
-            if st.sprite_id and st.sprite_id != renderer.sprite_id:
+            # 客户换了形象 -> 重载精灵表（不用重启窗口）；参数化版不依赖精灵表
+            if (rend["mode"] != "param" and st.sprite_id
+                    and st.sprite_id != renderer.sprite_id):
                 renderer.set_sprite(st.sprite_id)
+            # agent 的「完成 / 出错」表情显示几秒后回到 idle
+            if (st.agent_state in ("done", "error")
+                    and time.time() - st.agent_state_at > 8.0):
+                st.agent_state = "idle"
             # 在她身上按了右键 -> 弹菜单
             if st.menu_at is not None:
                 mmx, mmy = st.menu_at
@@ -1173,7 +1237,11 @@ def main() -> int:
                     else:
                         on_menu(cmd)
             t0 = time.time()
-            ok = win.present(renderer.render(t0, st))
+            if rend["mode"] == "param" and rend["param"] is not None:
+                frame = rend["param"].render(t0, st)
+            else:
+                frame = renderer.render(t0, st)
+            ok = win.present(frame)
             frames += 1
             if not ok and frames <= 2:
                 print(f"[桌宠] UpdateLayeredWindow 失败：{ctypes.get_last_error()}", flush=True)

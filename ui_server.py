@@ -104,9 +104,13 @@ def status_payload() -> dict:
     }
 
 
-def emit(text: str, kind: str = "") -> None:
-    """给所有已连接页面推一句话。"""
-    payload = f"data: {json.dumps({'text': text, 'kind': kind}, ensure_ascii=False)}\n\n"
+def emit(text: str, kind: str = "", state: str = "") -> None:
+    """给所有已连接页面推一句话。
+
+    state: 可选的 agent 状态（working/waiting/done/error…）。
+    桌宠窗口拿它当参数化渲染的情绪输入（PAD 目标值）。
+    """
+    payload = f"data: {json.dumps({'text': text, 'kind': kind, 'state': state}, ensure_ascii=False)}\n\n"
     with _lock:
         for q in list(_clients):
             try:

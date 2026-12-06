@@ -51,6 +51,7 @@ CMD_TOGGLE_CLICKTHROUGH = 1002
 CMD_TOGGLE_AUTOSTART = 1003
 CMD_TOGGLE_MUTE = 1004
 CMD_QUIT = 1005
+CMD_TOGGLE_RENDERER = 1006     # 精灵表 <-> 参数化程序渲染
 
 # 桌宠身上右键菜单（形象 / 性格 / 音色 / 选择页）
 CMD_CHARACTER_BASE = 2000        # 2000 + 预设序号
@@ -225,6 +226,8 @@ class TrayIcon:
                                CMD_TOGGLE_AUTOSTART, "开机自启")
             user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if st.get("muted", False) else 0),
                                CMD_TOGGLE_MUTE, "静音")
+            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if st.get("param_renderer", False) else 0),
+                               CMD_TOGGLE_RENDERER, "参数化形象（实时绘制）")
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出")
             prev = force_foreground(self.menu_owner)
