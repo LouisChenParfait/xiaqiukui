@@ -809,6 +809,8 @@ class LayeredPetRenderer:
         if state and state != self._last_state:
             self.impl.set_state(state)
             self._last_state = state
+            print(f"[桌宠] 情绪 -> {state}（PAD {self.impl.pad_target}）",
+                  flush=True)
 
         # 视线：窗口给的像素偏移 -> -1..1 的连续向量
         gx, gy = getattr(st, "gaze", (0.0, 0.0))
