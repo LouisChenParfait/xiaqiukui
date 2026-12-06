@@ -226,8 +226,12 @@ class TrayIcon:
                                CMD_TOGGLE_AUTOSTART, "开机自启")
             user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if st.get("muted", False) else 0),
                                CMD_TOGGLE_MUTE, "静音")
-            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if st.get("param_renderer", False) else 0),
-                               CMD_TOGGLE_RENDERER, "参数化形象（实时绘制）")
+            _mode = st.get("renderer_mode", "sprite")
+            _names = {"sprite": "精灵表（原图集）",
+                      "param": "参数化 SDF（v2）",
+                      "layered": "组件化分层（v3）"}
+            user32.AppendMenuW(menu, MF_STRING, CMD_TOGGLE_RENDERER,
+                               "渲染方式：%s（点击切换）" % _names.get(_mode, _mode))
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出")
             prev = force_foreground(self.menu_owner)

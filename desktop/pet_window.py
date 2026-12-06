@@ -771,6 +771,66 @@ class ParamPetRenderer:
         return self.impl.render(t, st)
 
 
+class LayeredPetRenderer:
+    """v3 组件化分层渲染器的窗口侧适配层。
+
+    和 ParamPetRenderer 同一个接口（render(t, st) -> Image），三档渲染
+    可以随时切着对照：精灵表 -> 参数化 SDF(v2) -> 组件化分层(v3)。
+
+    这里做的是「窗口世界 -> 渲染世界」的翻译：
+        st.agent_state  -> PAD 情绪目标（idle/waiting/running/...）
+        st.gaze         -> 视线（像素 -> 连续向量，瞳孔跟着鼠标走）
+        st.talking      -> 说话（嘴巴张开）
+        st.win_pos      -> 拖动窗口时给身体一个惯性冲量（她会被甩一下）
+    """
+
+    def __init__(self, seed: int = 42):
+        # 必须用 desktop.layered.xxx 整包导入：v3 内部用了 ..param.pad
+        # 这种「上一级包」的相对导入，直接 import layered 会炸
+        # （attempted relative import beyond top-level package）。
+        from desktop.layered.renderer import LayeredRenderer
+        self.impl = LayeredRenderer(seed=seed)
+        self.sprite_id = ""
+        self._last_state = ""
+        self._last_t = None
+        self._last_pos = None
+
+    def set_sprite(self, sprite_id: str) -> bool:
+        """组件化形象不依赖精灵表，换形象请求直接忽略。"""
+        return False
+
+    def render(self, t: float, st: State) -> Image.Image:
+        now = time.time()
+        dt = 0.04 if self._last_t is None else max(0.001, min(0.05,
+                                                             now - self._last_t))
+        self._last_t = now
+
+        state = str(getattr(st, "agent_state", "") or "")
+        if state and state != self._last_state:
+            self.impl.set_state(state)
+            self._last_state = state
+
+        # 视线：窗口给的像素偏移 -> -1..1 的连续向量
+        gx, gy = getattr(st, "gaze", (0.0, 0.0))
+        gaze = (max(-1.0, min(1.0, float(gx) / 4.0)),
+                max(-1.0, min(1.0, float(gy) / 3.0)))
+
+        talking = bool(getattr(st, "talking", False)) or \
+            now < float(getattr(st, "typing_until", 0.0) or 0.0)
+
+        # 拖动窗口 -> 身体惯性（她会被甩一下，围巾晚半拍跟上）
+        pos = tuple(getattr(st, "win_pos", (0, 0)) or (0, 0))
+        if self._last_pos is not None:
+            dx = float(pos[0]) - float(self._last_pos[0])
+            dy = float(pos[1]) - float(self._last_pos[1])
+            if abs(dx) > 0.5 or abs(dy) > 0.5:
+                self.impl.impulse(dx * 0.22, dy * 0.22, dtilt=dx * 0.0016)
+        self._last_pos = pos
+
+        self.impl.update(dt, None, gaze=gaze, talking=talking)
+        return self.impl.render(now, st)
+
+
 # ---------------------------------------------------------------- SSE 客户端
 def _sse_listener(url: str, st: State, on_data, stop: threading.Event):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -1050,9 +1110,11 @@ def main() -> int:
                     help="精灵表目录覆盖（默认 ui/assets/pixelkid，16 位像素萌娃）")
     ap.add_argument("--no-sprite", dest="sprite", action="store_false",
                     help="不用精灵表，退回分层立绘")
-    ap.add_argument("--renderer", choices=("sprite", "param"), default="sprite",
+    ap.add_argument("--renderer", choices=("sprite", "param", "layered"),
+                    default="sprite",
                     help="渲染方式：sprite=原图集（默认，托盘可随时切换），"
-                         "param=参数化程序渲染（情绪实时计算，无贴图）")
+                         "param=参数化 SDF 渲染（v2），"
+                         "layered=组件化分层渲染（v3，推荐）")
     ap.add_argument("--self-test", action="store_true", help="建窗渲染 3 帧后自动退出")
     ap.add_argument("--seconds", type=float, default=0.0, help="运行多少秒后自动退出（0=常驻）")
     ap.add_argument("--no-hooks", action="store_true",
@@ -1108,8 +1170,8 @@ def main() -> int:
             if _alt.exists():
                 sprite_arg = str(_alt)
     renderer = Renderer(args.layers, sprite_arg)
-    # 两套渲染器共存，随时对照切换；原图集永远留着当 fallback
-    rend = {"mode": args.renderer, "param": None}
+    # 三套渲染器共存，随时对照切换；原图集永远留着当 fallback
+    rend = {"mode": args.renderer, "param": None, "layered": None}
     if rend["mode"] == "param":
         try:
             rend["param"] = ParamPetRenderer()
@@ -1117,6 +1179,14 @@ def main() -> int:
                   flush=True)
         except Exception as exc:
             print(f"[桌宠] 参数化渲染启动失败，回退精灵表：{exc}", flush=True)
+            rend["mode"] = "sprite"
+    elif rend["mode"] == "layered":
+        try:
+            rend["layered"] = LayeredPetRenderer()
+            print("[桌宠] 组件化分层渲染已启用（v3）：头/身/围巾/五官分层实时绘制，"
+                  "情绪由 PAD 连续参数驱动。", flush=True)
+        except Exception as exc:
+            print(f"[桌宠] 组件化渲染启动失败，回退精灵表：{exc}", flush=True)
             rend["mode"] = "sprite"
 
     # ---- 托盘 / 右键菜单 / 开机自启 / 位置持久化
@@ -1149,19 +1219,29 @@ def main() -> int:
                 pass
             print(f"[桌宠] 静音 {'开' if st.muted else '关'}", flush=True)
         elif cmd == CMD_TOGGLE_RENDERER:
-            if rend["mode"] == "param":
-                rend["mode"] = "sprite"
-            else:
-                if rend["param"] is None:
-                    try:
-                        rend["param"] = ParamPetRenderer()
-                    except Exception as exc:
-                        print(f"[桌宠] 参数化渲染启动失败：{exc}", flush=True)
-                        return
-                rend["mode"] = "param"
-            print(f"[桌宠] 渲染方式："
-                  f"{'参数化（实时绘制）' if rend['mode'] == 'param' else '精灵表（图集）'}",
-                  flush=True)
+            order = ["sprite", "param", "layered"]
+            names = {"sprite": "精灵表（原图集）",
+                     "param": "参数化 SDF（v2）",
+                     "layered": "组件化分层（v3）"}
+            try:
+                idx = order.index(rend["mode"])
+            except ValueError:
+                idx = 0
+            nxt = order[(idx + 1) % len(order)]
+            if nxt == "param" and rend["param"] is None:
+                try:
+                    rend["param"] = ParamPetRenderer()
+                except Exception as exc:
+                    print(f"[桌宠] 参数化渲染启动失败：{exc}", flush=True)
+                    return
+            elif nxt == "layered" and rend["layered"] is None:
+                try:
+                    rend["layered"] = LayeredPetRenderer()
+                except Exception as exc:
+                    print(f"[桌宠] 组件化渲染启动失败：{exc}", flush=True)
+                    return
+            rend["mode"] = nxt
+            print(f"[桌宠] 渲染方式：{names[nxt]}", flush=True)
         elif cmd == CMD_QUIT:
             st.quit = True
 
@@ -1172,7 +1252,7 @@ def main() -> int:
                         state_provider=lambda: {"visible": st.visible,
                                                 "click_through": st.click_through,
                                                 "muted": st.muted,
-                                                "param_renderer": rend["mode"] == "param",
+                                                "renderer_mode": rend["mode"],
                                                 "autostart": autostart_enabled()})
         if tray.create():
             st.tray = tray
@@ -1213,7 +1293,7 @@ def main() -> int:
             if st.quit:
                 break
             # 客户换了形象 -> 重载精灵表（不用重启窗口）；参数化版不依赖精灵表
-            if (rend["mode"] != "param" and st.sprite_id
+            if (rend["mode"] == "sprite" and st.sprite_id
                     and st.sprite_id != renderer.sprite_id):
                 renderer.set_sprite(st.sprite_id)
             # agent 的「完成 / 出错」表情显示几秒后回到 idle
@@ -1239,6 +1319,8 @@ def main() -> int:
             t0 = time.time()
             if rend["mode"] == "param" and rend["param"] is not None:
                 frame = rend["param"].render(t0, st)
+            elif rend["mode"] == "layered" and rend["layered"] is not None:
+                frame = rend["layered"].render(t0, st)
             else:
                 frame = renderer.render(t0, st)
             ok = win.present(frame)
