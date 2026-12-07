@@ -51,7 +51,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))          # 用得到 pet.characters（角色清单）
 from tray import (CMD_CHARACTER_BASE, CMD_OPEN_SELECTOR, CMD_PERSONA_BASE,  # noqa: E402
-                  CMD_QUIT, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_CLICKTHROUGH,
+                  CMD_QUIT, CMD_QUIT_RELEASE, CMD_TOGGLE_AUTOSTART,
+                  CMD_TOGGLE_CLICKTHROUGH,
                   CMD_TOGGLE_MUTE, CMD_TOGGLE_RENDERER, CMD_TOGGLE_VISIBLE,
                   CMD_VOICE_BASE, TrayIcon,
                   autostart_enabled, load_config, save_config, set_autostart,
@@ -223,6 +224,7 @@ class State:
         self.agent_state_at = 0.0  # 最后一次收到 agent 状态的时刻
         self.tray = None
         self.on_menu = None      # 托盘菜单命令回调
+        self.release_backend = False   # 退出时顺手把后端模型内存也放掉
 
 
 # ---------------------------------------------------------------- 输入轮询（零钩子）
@@ -934,6 +936,10 @@ def build_pet_menu(cat: dict | None) -> list:
     items.append(("item", CMD_TOGGLE_VISIBLE, "隐藏桌宠"))
     items.append(("item", CMD_TOGGLE_MUTE, "静音"))
     items.append(("sep", 0, None))
+    # 顺序有讲究：菜单在屏幕下方放不下会**向上翻转**，此时鼠标抬起的位置
+    # 正好落在菜单最后一项上（右键不移动就松开 = 直接选中）。
+    # 所以最危险的那项不能放最后，「退出桌宠」保持末位。
+    items.append(("item", CMD_QUIT_RELEASE, "退出并释放后端内存"))
     items.append(("item", CMD_QUIT, "退出桌宠"))
     return items
 
@@ -991,6 +997,30 @@ def apply_character(spec: dict, st: State, port: int) -> None:
     except Exception:
         st.bubble_text = "后端没连上，先启动 main.py"
         st.bubble_until = time.time() + 3.0
+
+
+def release_backend(port: int) -> str:
+    """让后端自己收工退出：模型、音频、麦克风全放掉，内存立刻还回系统。
+
+    只关桌宠窗口腾不出内存 —— 122B 的模型还在后端进程里占着几十 GB 内存
+    和十几 GB 显存，进程不退，内存就一直挂着。这里打 /shutdown，
+    后端主循环收工后进程退出，内存和显存才真的回来。
+
+    返回 'ok' / 'no-backend' / 'error: ...'。
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/shutdown", data=b"{}",
+            headers={"Content-Type": "application/json"})
+        with opener.open(req, timeout=8) as resp:
+            resp.read()
+        return "ok"
+    except Exception as exc:
+        reason = str(exc)
+        if "refused" in reason or "10061" in reason:
+            return "no-backend"
+        return f"error: {reason}"
 
 
 # ---------------------------------------------------------------- 入口
@@ -1246,6 +1276,13 @@ def main() -> int:
             print(f"[桌宠] 渲染方式：{names[nxt]}", flush=True)
         elif cmd == CMD_QUIT:
             st.quit = True
+            print("[桌宠] 窗口退出了。后端还在跑（模型占着内存），"
+                  "要腾内存请选「退出并释放后端内存」。", flush=True)
+        elif cmd == CMD_QUIT_RELEASE:
+            # 不在菜单回调里直接发 HTTP：托盘菜单是在窗口过程里调的，
+            # 塞个网络请求进去会卡住窗口。置个标记，主循环下一轮再处理。
+            st.release_backend = True
+            print("[桌宠] 正在关闭后端（释放模型占用的内存/显存）…", flush=True)
 
     st.on_menu = on_menu
     if not args.no_tray:
@@ -1293,6 +1330,17 @@ def main() -> int:
             poll_input(st)
             _follow_cursor_screen(st)
             if st.quit:
+                break
+            if st.release_backend:
+                st.release_backend = False
+                _r = release_backend(args.port)
+                if _r == "ok":
+                    print("[桌宠] 后端已收工，模型内存正在释放…", flush=True)
+                elif _r == "no-backend":
+                    print("[桌宠] 后端本来就没在跑，没什么要释放的。", flush=True)
+                else:
+                    print(f"[桌宠] 关后端失败：{_r}", flush=True)
+                st.quit = True
                 break
             # 客户换了形象 -> 重载精灵表（不用重启窗口）；参数化版不依赖精灵表
             if (rend["mode"] == "sprite" and st.sprite_id

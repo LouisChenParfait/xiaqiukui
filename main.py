@@ -363,7 +363,8 @@ def main() -> int:
 
     from ui_server import (emit, emit_speak, serve as serve_ui, set_mute_target,
                          set_pet_state, set_character_target,
-                         set_current_character, emit_character)
+                         set_current_character, emit_character,
+                         set_shutdown_target)
     from pet.characters import resolve as resolve_character
 
     # 三轴解析：预设 + 覆盖。形象给桌宠窗口，人设/音色给后端。
@@ -381,6 +382,11 @@ def main() -> int:
     memory = MemoryStore(args.memory, recent_facts=not args.no_recent_facts)
     print(f"[main] 记忆文件：{memory.path}"
           f"（事实化短期记忆：{'开' if memory.recent_facts else '关'}）", flush=True)
+
+    # 「退出并释放后端内存」用：桌宠窗口发 /shutdown -> 这个事件让主循环收工，
+    # finally 把模型 / 音频 / 麦克风全放掉，进程退出，几十 GB 内存立刻还回来。
+    _stop = threading.Event()
+    set_shutdown_target(_stop.set)
 
     srv = serve_ui(args.port)
     print(f"[main] 桌宠页面 http://127.0.0.1:{args.port}/pet.html", flush=True)
@@ -548,7 +554,7 @@ def main() -> int:
     mic_frames = 0
     mic_silent = 0
     try:
-        while True:
+        while not _stop.is_set():
             # 外部让团团伙说的话（MCP agent / /say）
             while True:
                 try:
@@ -664,6 +670,8 @@ def main() -> int:
             pass
         print(f"[main] 播放空转 {player.underruns} 次 / 丢帧 {player.drops} 次"
               "（都应为 0 附近，否则声音会断续）", flush=True)
+    if _stop.is_set():
+        print("[main] 收到 /shutdown：后端已收工，模型占用的内存/显存已释放。", flush=True)
     return 0
 
 

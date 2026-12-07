@@ -25,6 +25,7 @@ PET_STATE = "idle"          # 当前团团状态：idle / listening / speaking /
 _mute_target = None            # 播放器（托盘菜单的「静音」开关打 /mute 端点）
 _character_target = None       # main.py 注册的「换角色」回调（人设/音色要重建会话）
 _current_character: dict = {}  # 当前生效的角色配置（给选择器页面回显）
+_shutdown_target = None      # main.py 注册的「整个后端收工退出」回调（/shutdown 端点）
 
 
 def set_mute_target(p) -> None:
@@ -37,6 +38,17 @@ def set_character_target(fn) -> None:
     """注册换角色的回调：fn(spec: dict) -> dict（返回实际生效的部分）。"""
     global _character_target
     _character_target = fn
+
+
+def set_shutdown_target(fn) -> None:
+    """注册「让整个后端收工退出」的回调。
+
+    只关桌宠窗口腾不出内存：122B 的模型 + TTS 还在后端进程里，
+    占着几十 GB 内存和十几 GB 显存。这个回调让主循环收工，
+    finally 把模型 / 音频 / 麦克风全放掉，进程退出，内存立刻还回系统。
+    """
+    global _shutdown_target
+    _shutdown_target = fn
 
 
 def set_current_character(spec: dict) -> None:
@@ -332,6 +344,31 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.split("?")[0].startswith("/shutdown"):
+            # 请求体先读掉，不然 keep-alive 连接上会残留脏字节
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 0:
+                    self.rfile.read(length)
+            except Exception:
+                pass
+            body = json.dumps({"ok": True, "stopping": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            # 响应写完再停：客户端要拿到这个 200 才知道后端收到了
+            if _shutdown_target is not None:
+                def _go():
+                    try:
+                        _shutdown_target()
+                    except Exception as exc:
+                        print(f"[ui] shutdown 回调出错：{exc}", flush=True)
+                _t = threading.Timer(0.3, _go)
+                _t.daemon = True      # 守护线程：不许反过来把进程吊住
+                _t.start()
             return
         self.send_error(404)
 

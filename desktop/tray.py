@@ -52,6 +52,7 @@ CMD_TOGGLE_AUTOSTART = 1003
 CMD_TOGGLE_MUTE = 1004
 CMD_QUIT = 1005
 CMD_TOGGLE_RENDERER = 1006     # 精灵表 <-> 参数化程序渲染
+CMD_QUIT_RELEASE = 1007         # 退出并释放后端内存（模型/音频全放掉）
 
 # 桌宠身上右键菜单（形象 / 性格 / 音色 / 选择页）
 CMD_CHARACTER_BASE = 2000        # 2000 + 预设序号
@@ -233,6 +234,9 @@ class TrayIcon:
             user32.AppendMenuW(menu, MF_STRING, CMD_TOGGLE_RENDERER,
                                "渲染方式：%s（点击切换）" % _names.get(_mode, _mode))
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+            # 「退出」留末位：菜单向上翻转时，最后一项正好在鼠标抬起的位置
+            user32.AppendMenuW(menu, MF_STRING, CMD_QUIT_RELEASE,
+                               "退出并释放后端内存")
             user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出")
             prev = force_foreground(self.menu_owner)
             cmd = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD,
