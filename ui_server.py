@@ -24,8 +24,13 @@ _lock = threading.Lock()
 PET_STATE = "idle"          # 当前团团状态：idle / listening / speaking / reacting
 _mute_target = None            # 播放器（托盘菜单的「静音」开关打 /mute 端点）
 _character_target = None       # main.py 注册的「换角色」回调（人设/音色要重建会话）
+_persona_memory_getter = None   # () -> list[str]，读当前长期记忆
+_persona_memory_setter = None   # (items: list[str]) -> list[str]，落盘并返回最终保存的条目
+_persona_memory_apply = None    # () -> None，保存后立刻重建会话并把新记忆灌进去
 _current_character: dict = {}  # 当前生效的角色配置（给选择器页面回显）
 _shutdown_target = None      # main.py 注册的「整个后端收工退出」回调（/shutdown 端点）
+_backend_ready = False        # 模型真加载完了没（/status 的 ready 字段）
+
 
 
 def set_mute_target(p) -> None:
@@ -40,6 +45,40 @@ def set_character_target(fn) -> None:
     _character_target = fn
 
 
+def set_persona_memory_target(getter, setter) -> None:
+    """注册长期记忆的读写回调。
+
+    ui_server 不认识 MemoryStore，只认这两个回调 ——
+    存储层（pet/memory.py）是别人并行实现的，接口可能再变，解耦掉。
+    """
+    global _persona_memory_getter, _persona_memory_setter
+    _persona_memory_getter = getter
+    _persona_memory_setter = setter
+
+
+def set_persona_memory_apply_target(fn) -> None:
+    """注册「保存后立刻生效」的回调：fn() -> None。
+
+    桌宠那边负责重建会话、把新记忆灌进提示词。
+    没注册也不影响保存 —— 只是要等下一轮对话才生效。
+    """
+    global _persona_memory_apply
+    _persona_memory_apply = fn
+
+
+_strategy_target = None       # main.py 注册的「军师状态」回调（/status 里看得见它有没有在算）
+
+
+def set_strategy_target(fn) -> None:
+    """注册军师状态的回调：fn() -> dict。
+
+    只读不写：/status 只是把军师的内部统计（算了几次、耗时多少、
+    最新的抓手是什么、有没有算失败）报出来，方便看清这条链路通没通。
+    """
+    global _strategy_target
+    _strategy_target = fn
+
+
 def set_shutdown_target(fn) -> None:
     """注册「让整个后端收工退出」的回调。
 
@@ -50,6 +89,17 @@ def set_shutdown_target(fn) -> None:
     global _shutdown_target
     _shutdown_target = fn
 
+
+
+def set_backend_ready(v: bool) -> None:
+    """模型到底加载完了没。
+
+    HTTP 服务是**先** listen 的（模型还在加载，端口就已经通了），
+    所以「端口能连」不等于「后端就绪」。start_all.bat 等的就是这个字段，
+    不然桌宠会在模型还没上 GPU 时就以为一切就绪。
+    """
+    global _backend_ready
+    _backend_ready = bool(v)
 
 def set_current_character(spec: dict) -> None:
     global _current_character
@@ -112,7 +162,9 @@ def status_payload() -> dict:
         "gpu": gpu,
         "gpu_detail": gpu_d,
         "last_commit_ts": ts,
+        "ready": _backend_ready,
         "backend": "ok",
+        "strategist": (_strategy_target() if _strategy_target else {}),
     }
 
 
@@ -172,6 +224,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
+            # 写阻塞的连接要能自己散掉：客户端不读了的话 socket 缓冲区会满，
+            # _write 一直卡着，队列随之塞满，后端 emit() 会静默丢消息
+            #（页面再也收不到新台词，气泡停在那句旧话上 —— 2026-12-20 真机）。
+            # 给 socket 设写超时：卡住超过 30 秒就断开，客户端自己会重连。
+            try:
+                self.connection.settimeout(30)
+            except OSError:
+                pass
             q = queue.Queue(maxsize=64)
             with _lock:
                 bucket.append(q)
@@ -181,7 +241,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     msg = q.get(timeout=5)   # 5s 心跳，断线更快被发现并清理
                 except queue.Empty:
-                    msg = b": ping\n\n"
+                    # 心跳要走 data 行，不能是 SSE 注释：浏览器不把注释
+                    # 交给 onmessage，前端就没法用「多久没收到消息」
+                    # 判断这条连接是不是卡死了。
+                    msg = b'data: {"kind":"ping"}\n\n'
                 self._write(msg)
         except OSError:
             # 连接已断：正常退出，不打日志
@@ -205,6 +268,30 @@ class Handler(BaseHTTPRequestHandler):
             import json as _json
             from pet.characters import catalog
             body = _json.dumps(catalog(_current_character or None),
+                              ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # 精确匹配，别把 /persona-memory.html（静态页）也吃进来
+        if self.path.split("?")[0].rstrip("/") == "/persona-memory":
+            items = []
+            if _persona_memory_getter is not None:
+                try:
+                    raw = _persona_memory_getter() or []
+                except Exception as exc:
+                    self.send_error(500, f"read failed: {exc}")
+                    return
+                if isinstance(raw, (list, tuple)):
+                    items = [s for s in raw if isinstance(s, str)]
+            try:
+                from pet.memory import PERSONA_MAX_ITEMS as _max_items
+            except Exception:
+                _max_items = 12
+            body = json.dumps({"items": items, "max_items": _max_items},
                               ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -312,6 +399,60 @@ class Handler(BaseHTTPRequestHandler):
             emit_character(spec)
             body = json.dumps({"ok": True, "spec": spec, "applied": applied},
                               ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.split("?")[0].startswith("/persona-memory/apply"):  # 先判它，别被下面那条抢走
+            # 请求体先读掉，不然 keep-alive 连接上会残留脏字节
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 0:
+                    self.rfile.read(length)
+            except Exception:
+                pass
+            applied = False
+            if _persona_memory_apply is not None:
+                try:
+                    _persona_memory_apply()
+                    applied = True
+                except Exception as exc:
+                    print(f"[ui] 人设记忆生效回调出错：{exc}", flush=True)
+            body = json.dumps({"ok": True, "applied": applied}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.split("?")[0].rstrip("/") == "/persona-memory":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                self.send_error(400, "bad json")
+                return
+            raw_items = payload.get("items") if isinstance(payload, dict) else None
+            if not isinstance(raw_items, list):
+                self.send_error(400, "items must be a list")
+                return
+            # 不是字符串的丢掉；空串和纯空白也丢掉
+            items = [s.strip() for s in raw_items if isinstance(s, str) and s.strip()]
+            if _persona_memory_setter is None:
+                self.send_error(503, "persona memory not ready")
+                return
+            try:
+                saved = _persona_memory_setter(items)
+            except Exception as exc:
+                self.send_error(500, f"save failed: {exc}")
+                return
+            if not isinstance(saved, list):
+                saved = items
+            final = [s for s in saved if isinstance(s, str)]
+            body = json.dumps({"ok": True, "items": final}, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

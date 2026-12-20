@@ -171,7 +171,15 @@ class TorchBackend(BaseBackend):
         self._model = None
 
     def _load_model(self) -> None:
-        from haru import HaruModel
+        try:
+            from haru import HaruModel
+        except Exception as exc:
+            # import torch 失败（CUDA 依赖缺失 / 版本冲突）在这里给一句人话，
+            # 免得后面只看到一个裸 traceback。
+            print("[backend] torch / CUDA 装不上：%s" % exc, flush=True)
+            print("[backend] 本机 torch 2.8.0+cu128 和 ctranslate2（离线 ASR）各带一套 OpenMP + cuDNN；", flush=True)
+            print("[backend] 两套别在同一个进程里同时初始化。", flush=True)
+            raise
         self._model = HaruModel.from_pretrained(self.model_repo, device=self.device)
 
 

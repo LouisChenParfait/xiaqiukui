@@ -227,6 +227,10 @@ class MicInput:
         self._voiced_count = 0
         self._frame_count = 0
         self.device = resolve_device(device)
+        # 候选设备（按顺序试）。没指定设备时：系统默认 -> WDM-KS 的 USB 设备。
+        self._cand_list = []
+        self._cand_pos = 0
+        self._dead_frames = 0      # 连续「数字静音」帧数（设备没接上/被静音的证据）
         self.channels = channels
         self.verbose = verbose
         self.enabled = False
@@ -274,13 +278,73 @@ class MicInput:
             devs = []
         name = None
         if self.device is None:
-            # 没指定设备：走 WDM-KS（USB 声卡就是这种）。它开不了阻塞 API，
+            # 没指定设备：**先走系统默认的输入设备**。
+            # （下面的同名副本会把「默认设备换 host api」的路走完，
+            #   走完还不行才进兜底列表 —— 见同名副本那段注释。）
+            # 老大在 Windows「声音」里换了设备（USBAudio2.0 -> Colorfire Pluto），
+            # 后端必须跟着换；原来这里直接钉死 WDM-KS 的 USB 设备，
+            # 老大换完系统默认，后端还在听老设备（实测踩过）。
+            try:
+                default_in = sd.default.device[0]
+            except Exception:
+                default_in = None
+            if default_in is not None:
+                try:
+                    info = sd.query_devices(default_in)
+                    if int(info.get("max_input_channels") or 0) > 0:
+                        nat = int(info.get("default_samplerate") or 0)
+                        out.append((default_in, SAMPLE_RATE))
+                        if nat and nat != SAMPLE_RATE:
+                            out.append((default_in, nat))
+                        # **同名设备的其它 host api 副本**：
+                        # 系统默认 = MME #1，但它在 MME 下开不起来（实测
+                        # Colorfire Pluto：MME FAIL，DS/WASAPI/WDM-KS 都 OK）。
+                        # 不补这一段，失败后就会一路掉到 Realtek 空插孔。
+                except Exception:
+                    pass
+            # **同名设备的其它 host api 副本**：
+            # 系统默认 = MME #1，但它在 MME 下开不起来（实测 Colorfire Pluto：
+            # MME FAIL，DS/WASAPI/WDM-KS 都 OK）。不补这一段，
+            # 失败后就会一路掉到 Realtek 空插孔 —— 老大换了设备等于没换。
+            # 这一组必须排在兜底列表**前面**。
+            try:
+                default_info = sd.query_devices(default_in) if default_in is not None else None
+            except Exception:
+                default_info = None
+            same = (default_info or {}).get("name")
+            if same:
+                for d2 in devs:
+                    if (d2.get("max_input_channels") or 0) <= 0:
+                        continue
+                    if d2.get("name") != same:
+                        continue
+                    n2 = int(d2.get("default_samplerate") or 0)
+                    if not n2:
+                        continue
+                    pair = (int(d2["index"]), n2)
+                    if pair not in out:
+                        out.append(pair)
+            # 兜底：WDM-KS（USB 声卡就是这种）。它开不了阻塞 API，
             # _try_open 用的是 blocksize=1600 的回调方式，所以能开。
             # 优先带 "USB" 的（真麦克风），再退到其它 WDM-KS 输入。
-            wd = wdm_ks_inputs()
+            #
+            # **只留真实麦克风，且限量**：原来是把全部 WDM-KS 输入端点
+            # （含 CABLE Output、立体声混音、蓝牙耳机…）挨个试一遍，
+            # 一次要开十几个独占端点 —— 实测把 Windows 音频服务搞崩过
+            # （Audiosrv 崩溃 7 次，崩了之后 MME/WASAPI/DirectSound 端点
+            #  全部消失，只剩 WDM-KS，后端再也开不到 Colorfire 的 MME）。
+            wd = [d for d in wdm_ks_inputs() if not d.get("loopback")]
+            wd = [d for d in wd
+                  if not any(k in d["name"] for k in
+                             ("CABLE", "立体声混音", "Stereo Mix", "线路输入",
+                              "Line in", "耳机", "Headset"))]
             wd.sort(key=lambda d: 0 if "USB" in d["name"].upper() else 1)
-            for d in wd:
+            # 「首选组」的边界 = 系统默认输入 + 它的同名副本。
+            # 这一组要连试两遍，全失败才退到兜底（见 _open_stream）。
+            self._pref_end = len(out)
+            for d in wd[:6]:
                 out.append((d["index"], d["rate"]))
+            self._cand_list = list(out)
             return out
         if self.device is not None:
             try:
@@ -301,40 +365,145 @@ class MicInput:
                 nat = int(d.get("default_samplerate") or 0)
                 if nat:
                     out.append((d["index"], nat))
+        # 明确指定了设备时，整张表都是「老大选的」这一组
+        self._pref_end = len(out)
+        self._cand_list = list(out)
         return out
 
     def _try_open(self, dev, rate, timeout=4.0):
-        """在独立线程里试开一组参数。卡住就放弃（返回 None）。"""
+        """在独立线程里试开一组参数。卡住就放弃。
+
+        返回 (流, 失败原因)：**失败原因必须留下来**。
+        以前失败就返回 None，谁也不知道是「设备被占用」「采样率不对」
+        还是「声道数不对」——排查一次设备问题全靠猜。
+
+        声道数也要能退让：有些 USB 端点只认 2 声道，
+        1 声道直接报 "Invalid number of channels"。
+        """
         import sounddevice as sd
         box: dict = {}
 
         def work() -> None:
-            try:
-                st = sd.InputStream(samplerate=rate, channels=self.channels,
-                                    dtype="float32", device=dev,
-                                    blocksize=1600, callback=self._callback)
-                st.start()
-                box["st"] = st
-            except Exception as exc:
-                box["exc"] = exc
+            for ch in (self.channels, 2):
+                try:
+                    st = sd.InputStream(samplerate=rate, channels=ch,
+                                        dtype="float32", device=dev,
+                                        blocksize=1600, callback=self._callback)
+                    st.start()
+                    box["st"] = st
+                    box["ch"] = ch
+                    return
+                except Exception as exc:
+                    box["exc"] = "%s（试了 %d 声道）" % (str(exc)[:70], ch)
 
         th = threading.Thread(target=work, daemon=True)
         th.start()
         th.join(max(0.5, float(timeout)))
         if th.is_alive():
-            return None
-        return box.get("st")
+            return None, "打开超时（Windows 音频栈可能卡住了）"
+        st = box.get("st")
+        if st is not None:
+            return st, None
+        return None, box.get("exc") or "未知原因"
 
-    def _open_stream(self):
-        """真正去打开设备。逐个候选试，每个都有超时，绝不无限期卡住。"""
+    def _try_open_patient(self, dev: int, rate: int, *, patience: int = 0):
+        """开一次设备；如果是「打开超时」，原地等一下再试一次。
+
+        为什么要有这一层：上一个会话刚放手时，Windows 音频栈要几秒才
+        释放端点，这时候开设备会超时。**超时不代表这个设备不行**，
+        急着换下一个反而会换到同一台机器的另一个 api 副本
+        （MME -> WASAPI）——本机实测：MME 超时后直接换 WASAPI 打开，
+        下一秒原生音频线程就 access violation 了（2026-12-20 真机）。
+        """
+        st, err = self._try_open(dev, rate)
+        if st is not None:
+            return st, err
+        for _ in range(max(0, int(patience))):
+            if st is not None:
+                break
+            if "超时" not in str(err or ""):
+                break
+            time.sleep(2.5)
+            st, err2 = self._try_open(dev, rate)
+            if st is not None:
+                print(f"[Mic] 候选 #{dev} @ {rate}Hz 等 2.5 秒后重试成功",
+                      flush=True)
+                return st, None
+            err = err2 or err
+        return st, err
+
+    def _open_stream(self, start: int = 0):
+        """真正去打开设备。逐个候选试，每个都有超时，绝不无限期卡住。
+
+        顺序很重要：**老大在 Windows 里选的设备（= 系统默认输入）那一组
+        要连试两遍**，整组还是失败才退到别的物理设备。
+
+        为什么：Windows 音频栈会「刚被上一个进程占用过」，端点要等零点
+        几秒才释放。实测（2026-12-07 换 Colorfire）：首选组第一次全失败，
+        一次就掉到 Realtek 空插孔 —— 老大换了设备等于没换。
+        """
         cands = self._candidates()
         if not cands:
             raise RuntimeError("no input device")
-        for dev, rate in cands:
-            st = self._try_open(dev, rate)
-            if st is not None:
-                return st, rate
+        pref_end = int(getattr(self, "_pref_end", len(cands)))
+        if start == 0 and pref_end < len(cands):
+            rounds = [("首选", list(range(0, pref_end))),
+                      ("首选重试", list(range(0, pref_end))),
+                      ("兜底", list(range(pref_end, len(cands))))]
+        else:
+            rounds = [("候选", list(range(max(0, start), len(cands))))]
+        for name, idxs in rounds:
+            if name == "首选重试":
+                time.sleep(0.8)     # 给音频栈一点释放上一个会话的时间
+            for i in idxs:
+                dev, rate = cands[i]
+                # 首选的第一个候选多给它几次机会：那是老大在 Windows 里
+                # 选的那个（不独占、能和扬声器共存），等它比换设备划算。
+                patience = 2 if (name == "首选" and i == 0) else 0
+                st, err = self._try_open_patient(dev, rate, patience=patience)
+                if st is not None:
+                    self._cand_pos = i
+                    return st, rate
+                print(f"[Mic] {name} 候选 #{dev} @ {rate}Hz 打开失败：{err}",
+                      flush=True)
         raise RuntimeError("no input device (all candidates failed or timed out)")
+
+    def _switch_candidate(self) -> bool:
+        """当前设备送来的是**精确的数字静音**（空插孔/被静音/没接上）
+        -> 自动换下一个候选设备。
+
+        触发条件：连续 110 帧（≈15 秒）peak < 1e-6。
+        安静的房间不会触发——真麦克风的噪声底在 1e-4 量级，
+        而死设备送出来的是**精确的 0**。
+        """
+        nxt = self._cand_pos + 1
+        if nxt >= len(self._cand_list):
+            return False
+        try:
+            if self._stream is not None:
+                self._stream.stop()
+                self._stream.close()
+        except Exception:
+            pass
+        self._stream = None
+        try:
+            st, rate = self._open_stream(start=nxt)
+        except Exception as exc:
+            print(f"[Mic] 换设备失败：{exc}", flush=True)
+            return False
+        self._stream = st
+        self._rate = rate
+        self._ratio = SAMPLE_RATE / rate
+        self._dead_frames = 0
+        try:
+            import sounddevice as sd
+            dev = sd.query_devices(int(st.device))
+            print(f"[Mic] 当前设备是死的，已自动换到 #{int(st.device)} "
+                  f"{dev.get('name')} @ {rate}Hz", flush=True)
+        except Exception:
+            print(f"[Mic] 当前设备是死的，已自动换到候选 #{self._cand_pos}",
+                  flush=True)
+        return True
 
     def start(self, open_timeout: float = 0.0) -> bool:
         """开麦。
@@ -404,6 +573,15 @@ class MicInput:
         if t_captured is None:
             t_captured = monotonic()
         raw_rms = float(np.sqrt(np.mean(frame * frame)))
+        # 设备死了的证据：送来的是**精确的数字静音**（peak 恒为 0）。
+        # 安静的房间不是这个值（噪声底在 1e-4 量级）。
+        try:
+            if float(np.max(np.abs(frame))) < 1e-6:
+                self._dead_frames += 1
+            else:
+                self._dead_frames = 0
+        except Exception:
+            pass
         # 1) 噪声底：最近 20s 电平的 10 分位（连续说话时也不会被带偏）
         self._levels.append(raw_rms)
         if len(self._levels) >= 20:
@@ -450,6 +628,13 @@ class MicInput:
         import numpy as np
         t_captured = monotonic()
         chunk = np.asarray(indata[:, 0], dtype=np.float32)
+        # 某些驱动在流刚起时会给 0 维/空块：
+        # np.concatenate 会抛「zero-dimensional arrays cannot be concatenated」，
+        # 在回调线程里抛异常 = 整个音频流死掉。
+        if chunk.ndim == 0:
+            chunk = chunk.reshape(1)
+        if chunk.size == 0:
+            return
         if self._ratio == 1.0:
             self._buf = np.concatenate([self._buf, chunk])
             while len(self._buf) >= FRAME_SAMPLES:
@@ -491,6 +676,12 @@ class MicInput:
 
         t_captured 是这一帧的采集时刻（time.monotonic），回声检测用。
         """
+        # 设备送来的一直是数字静音 -> 换下一个候选
+        if self._dead_frames > 110 and self._cand_pos + 1 < len(self._cand_list):
+            try:
+                self._switch_candidate()
+            except Exception:
+                pass
         try:
             item = self._q.get(timeout=timeout)
         except queue.Empty:

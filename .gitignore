@@ -42,6 +42,7 @@ logs/
 desktop/pet_config.json
 pet/memory.jsonl
 pet/memory_backup_*.jsonl
+pet/backups/
 
 # 本机合成的其他参考音色（同 voice.wav 的理由）
 assets/voice_backup.wav
@@ -50,3 +51,7 @@ assets/voices/
 
 # 本地临时脚本
 _*.py
+
+# cmd 批处理解析出错时误创建的垃圾文件（回收站工具在本机一律拒删，手动清）
+quit
+*退出并释放*

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from collections import deque
 from time import monotonic
 
@@ -142,6 +143,12 @@ class AudioPlayer:
     # 维护，服务挂掉时打开设备会**永久卡住**（不抛异常，就是挂着）。
     _SERVICE_APIS = ("MME", "Windows WASAPI", "Windows DirectSound")
 
+    # 虚拟声线：播到这些设备上**等于没出声**（用户听不见，指标却显示
+    # 「有声音」）。兜底列表必须跳过它们，否则后端会安安静静地
+    # 把声音播进 CABLE 虚拟声缆里。
+    _VIRTUAL_OUTPUT_HINTS = ("CABLE", "VB-Audio", "AI Noise-Canceling",
+                              "声音映射器", "Stereo Mix", "立体声混音")
+
     def _candidates(self):
         """(设备索引, 采样率, 声道数) 候选组合。
 
@@ -200,13 +207,23 @@ class AudioPlayer:
                         _add(d["index"], nat)
             except Exception:
                 pass
+        # 「首选组」的边界 = 系统默认输出 + 它的同名副本。
+        # 这一组要连试两遍，全失败才退到兜底（见 _open_stream）。
+        self._pref_end = len(out)
         # **兜底：任意可用的输出设备**（不限名字）。
         # Audiosrv 崩溃后半残期，设备列表会缩水到只剩 WDM-KS（33 个），
         # 而默认输出设备可能整个消失 -> 上面一个候选都拿不到。
         # 这个时候宁可开到 Realtek / NVIDIA 上去，也不要没有声音。
+        #
+        # 但**必须跳过虚拟声线**（CABLE / VB-Audio / AI 降噪 / 声音映射器）：
+        # 播到虚拟设备上等于没出声，用户听不见，日志却显示「就绪」。
+        # 兜底也要限量：挨个试三四十个端点，一个超时 4 秒就是卡死两分钟。
         try:
             for d in devs:
                 if (d.get("max_output_channels") or 0) <= 0:
+                    continue
+                nm = str(d.get("name") or "")
+                if any(k in nm for k in self._VIRTUAL_OUTPUT_HINTS):
                     continue
                 nat = int(d.get("default_samplerate") or 0)
                 if nat:
@@ -238,26 +255,38 @@ class AudioPlayer:
         th.start()
         th.join(max(0.5, float(timeout)))
         if th.is_alive():
-            return "timeout", None
+            return "timeout", None, "打开超时（音频服务可能卡住了）"
         if "st" in box:
-            return "ok", box["st"]
-        return "err", None
+            return "ok", box["st"], None
+        return "err", None, str(box.get("exc"))[:70] or "未知原因"
 
     def _open_stream(self):
         cands = self._candidates()
         if not cands:
             raise RuntimeError("no output device")
+        pref_end = int(getattr(self, "_pref_end", len(cands)))
+        # 老大在 Windows 里选的输出（= 系统默认输出）那一组连试两遍，
+        # 整组还是失败才退到兜底设备（pet/mic.py 里是同样的道理）。
+        rounds = [("首选", list(range(0, pref_end))),
+                  ("首选重试", list(range(0, pref_end))),
+                  ("兜底", list(range(pref_end, len(cands))))]
         timeouts = 0
-        for dev, rate, ch in cands:
-            status, st = self._try_open(dev, rate, ch)
-            if st is not None:
-                return st, rate, ch
-            if status == "timeout":
-                # 音频服务卡死：这一批候选都会卡，别一个个耗下去。
-                # 但不同 host api 的端点可能状态不同，所以最多放弃两批。
-                timeouts += 1
-                if timeouts >= 2:
+        for name, idxs in rounds:
+            if name == "首选重试":
+                time.sleep(0.8)
+            for i in idxs:
+                dev, rate, ch = cands[i]
+                status, st, err = self._try_open(dev, rate, ch)
+                if st is not None:
+                    return st, rate, ch
+                if status == "timeout":
+                    # 音频服务卡死：这一批候选都会卡，别一个个耗下去。
+                    timeouts += 1
+                    print(f"[AudioPlayer] {name} 候选 #{dev} @ {rate}Hz 打开超时",
+                          flush=True)
                     break
+                print(f"[AudioPlayer] {name} 候选 #{dev} @ {rate}Hz 打开失败：{err}",
+                      flush=True)
         raise RuntimeError("no output device (all candidates failed or timed out)")
 
     def start(self, open_timeout: float = 0.0, *, quiet: bool = False) -> bool:
@@ -302,7 +331,17 @@ class AudioPlayer:
             self.enabled = True
             if self.verbose:
                 tail = "" if rate == SAMPLE_RATE else f"（设备原生 {rate}Hz）"
-                print(f"[AudioPlayer] 就绪：{rate}Hz {ch}ch{tail}", flush=True)
+                dev_desc = ""
+                try:
+                    import sounddevice as sd
+                    idx = int(self._stream.device)
+                    info = sd.query_devices(idx)
+                    api = sd.query_hostapis(info["hostapi"])["name"]
+                    dev_desc = f"#{idx} {info.get('name')} ({api}) "
+                except Exception:
+                    pass
+                print(f"[AudioPlayer] 就绪：{dev_desc}{rate}Hz {ch}ch{tail}",
+                      flush=True)
         except Exception as exc:
             if self.verbose and not quiet:
                 print(f"[AudioPlayer] 不可用：{exc}", flush=True)
@@ -392,6 +431,14 @@ class AudioPlayer:
         while not self._stop.wait(0.2):
             pass
 
+    @property
+    def out_rate(self) -> int:
+        """真正送进声卡的采样率（设备原生率）。
+
+        不是 24k 时播出去的内容已经重采样过了 —— 量基频要用这个率。
+        """
+        return int(self._out_rate or SAMPLE_RATE)
+
     def qsize(self) -> int:
         """当前待播放帧数。生产端用它做背压，避免缓冲空掉填静音。"""
         return self._q.qsize()
@@ -446,6 +493,61 @@ class AudioPlayer:
             if end > off:
                 buf[off:end] = d[:end - off]
         return buf, start
+
+    def output_gap_stats(self, seconds: float = 12.0) -> dict:
+        """最近真正播进声卡的音频里，「话说到中间被切掉」的次数。
+
+        这是「用户耳朵到底听到了什么」的唯一权威口径：
+        self._played 里存的是**送进声卡**的波形（不是模型输出）。
+        模型吐了字音但被静音/被掐掉/播放器断流，在这儿都能看出来。
+
+        分两类：
+          - cuts：夹在两段声音之间的**短**静音（20~900ms）——
+            话说到一半被切断，用户说的「颤颤巍巍、有抖动」就是它；
+          - long_gaps：>900ms 的静音 —— 两轮之间的正常停顿，不算问题。
+
+        另外注意：**播放欠载（队列空了）不会出现在 _played 里**
+        （回调直接填静音就返回了），欠载要看 player.underruns。
+        @"""
+        import numpy as np
+        now = monotonic()
+        chunks = [(t, d) for t, d in self._played if t >= now - seconds]
+        empty = {"cuts": 0, "cut_s": 0.0, "long_gaps": 0, "voiced_s": 0.0,
+                 "span_s": 0.0, "frames": 0}
+        if not chunks:
+            return empty
+        rate = float(self._out_rate or SAMPLE_RATE)
+        voiced = []
+        durs = []
+        for _t, d in chunks:
+            a = np.asarray(d, dtype=np.float32)
+            durs.append(len(a) / rate)
+            # 阈值 1e-4：模型「静音」时的底噪是 3e-5，真字音是 1e-1 量级。
+            voiced.append(bool(a.size) and float(np.max(np.abs(a))) > 1e-4)
+        n = len(voiced)
+        cuts = 0
+        cut_s = 0.0
+        long_gaps = 0
+        i = 0
+        while i < n:
+            if not voiced[i]:
+                j = i
+                while j < n and not voiced[j]:
+                    j += 1
+                dur = sum(durs[i:j])
+                if i > 0 and j < n:          # 夹在两段声音中间
+                    if dur <= 0.9:
+                        cuts += 1
+                        cut_s += dur
+                    else:
+                        long_gaps += 1
+                i = j
+            else:
+                i += 1
+        return {"cuts": cuts, "cut_s": round(cut_s, 2),
+                "long_gaps": long_gaps,
+                "voiced_s": round(sum(durs[k] for k in range(n) if voiced[k]), 2),
+                "span_s": round(sum(durs), 2), "frames": n}
 
     def dump_recent(self, path: str, seconds: float = 12.0) -> bool:
         """把最近 seconds 秒真正播出去的波形存成 wav（离线分析用）。

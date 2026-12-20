@@ -139,6 +139,13 @@ def test_sanitize():
 
     check("全是语气词", is_filler_only("嗯呵呵"))
     check("不是语气词", not is_filler_only("你好呀"))
+
+    # 复读闭环（v2.5 新增）：base 模型把同一句说三遍，
+    # 真机 memory.jsonl 里 90 条污染记录全是这一类。
+    for t in ("老大你在吗老大你在吗", "老大老大老大你在吗老大",
+              "我我在我在哎老大哎老大", "老大怎么不理我啊老大",
+              "老大。老大，我好像又听到你说话了。你刚才说什么？"):
+        check("复读不进记忆：%s" % t[:10], not worth_remembering(t), explain(t))
     check("复读检测", is_loop("今天天气不错呢", ["今天天气不错呢"]))
     check("复读检测（近似）", is_loop("今天天气真不错呢", ["今天天气不错呢"]))
     check("不同的话不算复读", not is_loop("我在调桌宠", ["今天天气不错呢"]))

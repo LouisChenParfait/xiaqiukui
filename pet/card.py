@@ -203,8 +203,35 @@ HISTORY_MODE_QUOTE = "quote"
 HISTORY_MODE_NARRATE = "narrate"
 
 
+# 人设长期记忆的固定措辞：一句白话，不要结构化标题（见文件头实测结论）。
+_PERSONA_MEMORY_LEAD = "老大一直记着这些事："
+_PERSONA_MEMORY_TAIL = "你说话要一直记得这些。"
+
+
+def _persona_memory_paragraph(persona_memory: str) -> str:
+    """把长期人设记忆写成一句白话（不是清单）。
+
+    实测结论（见本文件开头）：Haru-4B / 122B 是 base model，
+    看到【记忆】这种结构化区块就会「对着记忆说话」甚至逐字复读。
+    所以这里写成「引导句 + 分号分隔的条目 + 一句叮嘱」的人话：
+    没有标题，没有列表符号，不和事实卡混在一起。
+    """
+    if not persona_memory:
+        return ""
+    items: list[str] = []
+    for line in persona_memory.splitlines():
+        text = line.strip().lstrip("- ").strip()
+        text = text.rstrip("。！？!?；;、，,")
+        if text:
+            items.append(text)
+    if not items:
+        return ""
+    return _PERSONA_MEMORY_LEAD + "；".join(items) + "。" + _PERSONA_MEMORY_TAIL
+
+
 def _memory_block(facts: str, history: str, other_name: str = "老大",
-                  mode: str = HISTORY_MODE_QUOTE) -> str:
+                  mode: str = HISTORY_MODE_QUOTE,
+                  persona_memory: str = "") -> str:
     """把事实 + 最近对话拼成「叙述式」记忆段。
 
     实测结论（scripts/exp_prompt3.py）：
@@ -217,6 +244,10 @@ def _memory_block(facts: str, history: str, other_name: str = "老大",
       facts   —— 只放事实卡。122B 必须走这条（会复读）。
       quote   —— 事实卡 + 最近两轮原话（带引号）。4B 用。
       narrate —— 事实卡 + 一句不带引号的概括。
+
+    persona_memory 是长期人设记忆（老大手动维护的条目），
+    单独成一段排在最后，不混进 facts（facts 在 facts-only 模式下
+    语义是「事实」，混进去会乱）。
     """
     bits: list[str] = []
     if facts:
@@ -249,16 +280,23 @@ def _memory_block(facts: str, history: str, other_name: str = "老大",
                 bits.append("，".join(chunk) + "。")
             else:
                 bits.append("，".join(chunk) + "。")
-    if not bits:
-        return ""
-    return "\n" + "".join(bits)
+    memo = ""
+    if bits:
+        memo = "\n" + "".join(bits)
+    # 人设长期记忆单独成段，排在整段提示词的最后
+    persona = _persona_memory_paragraph(persona_memory)
+    if persona:
+        memo += "\n" + persona
+    return memo
 
 
 def build_system_prompt(event_kind: str = "", detail: str = "", *, variant: int = 0,
                         memory: str = "", persona: str = DEFAULT_PERSONA,
                         facts: str = "", history: str = "",
                         other_name: str = "老大",
-                        history_mode: str = HISTORY_MODE_QUOTE) -> str:
+                        history_mode: str = HISTORY_MODE_QUOTE,
+                        persona_memory: str = "",
+                        strategy: str = "") -> str:
     """渲染角色卡 + 记忆。
 
     参数：
@@ -269,6 +307,8 @@ def build_system_prompt(event_kind: str = "", detail: str = "", *, variant: int 
     - history：最近对话原文。
     - history_mode：怎么把 history 放进去（见 HISTORY_MODE_*）。
       122B 必须用 HISTORY_MODE_FACTS，否则它会把原话逐字复读。
+    - persona_memory：长期人设记忆（老大手动维护的条目）。
+      写成一句白话追加在提示词最后；传空串则这一段完全不出现。
     """
     p = get_persona(persona)
     card: dict[str, Any] = {
@@ -286,9 +326,14 @@ def build_system_prompt(event_kind: str = "", detail: str = "", *, variant: int 
             + "（这只是心里模模糊糊的感觉，不是真的发生过的事，不要照着说。）"
         )
     prompt = render_card(card)
-    mem = _memory_block(facts, history or memory, other_name, history_mode)
+    mem = _memory_block(facts, history or memory, other_name, history_mode,
+                        persona_memory)
     if mem:
         prompt += mem
+    # 军师给的抓手：一条关于老大的事实，白话叙述，排在最后。
+    # 不写标题、不写列表符号 —— base 模型看到结构化区块会「对着它说话」。
+    if strategy:
+        prompt += chr(10) + strategy.strip()
     return prompt
 
 

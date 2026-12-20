@@ -36,6 +36,12 @@ from .sanitize import is_gibberish, worth_remembering
 SPEAKER_LABEL = {"pet": "团团", "user": "老大", "agent": "外面的 agent"}
 USER_LABEL = "老大"      # 老大想让它换个称呼时改这里（配合 --user-name）
 
+# 人设长期记忆最多注入多少条进提示词。
+# 超出上限的条目**照样存着**（不丢），只是不进提示词 —— 页面会明确标出来。
+# 为什么设上限：Haru-4B / Haru-122B 都是 base model，结构化清单一长
+# 她就会「对着记忆说话」甚至逐字复读（实测记录见 docs/arch-v3.md）。
+PERSONA_MAX_ITEMS = 12
+
 # 常见的事实句式，规则抽取（不依赖 LLM，零延迟）。
 _FACT_PATTERNS = (
     re.compile(r"我(?:的名字)?叫(?P<v>[\u4e00-\u9fa5A-Za-z0-9_]{1,12})"),
@@ -133,9 +139,12 @@ class MemoryStore:
                 return
             lines = self.path.read_text(encoding="utf-8").splitlines()
             facts = [ln for ln in lines if '"type": "fact"' in ln]
-            turns = [ln for ln in lines if '"type": "fact"' not in ln]
+            # 人设长期记忆也是「长期」的，裁剪时必须留下
+            personas = [ln for ln in lines if '"type": "persona"' in ln]
+            turns = [ln for ln in lines
+                     if '"type": "fact"' not in ln and '"type": "persona"' not in ln]
             keep = turns[-max(self.max_recent * 8, 200):]
-            self.path.write_text("\n".join(facts + keep) + "\n", encoding="utf-8")
+            self.path.write_text("\n".join(facts + personas + keep) + "\n", encoding="utf-8")
         except Exception:
             pass
 
@@ -155,7 +164,9 @@ class MemoryStore:
             return {}
         recent = [str(r.get("text") or "") for r in self.turns(6)
                   if r.get("speaker") == speaker]
-        if not worth_remembering(text, recent):
+        # 老大说的话（ASR 转写）用宽松阈值：口语常常不带标点，
+        # 用模型的严格阈值会把正常的话整条丢掉。
+        if not worth_remembering(text, recent, user=(speaker == "user")):
             self.skipped.append((speaker, text))
             return {}
         rec: dict[str, Any] = {
@@ -175,7 +186,8 @@ class MemoryStore:
             # 只改写老大说的话，模型自己的输出永远不回灌（复读闭环的根）。
             if self.recent_facts:
                 gist = factify(text)
-                if gist and gist not in self.facts():
+                if (gist and gist not in self.facts()
+                        and not is_gibberish(gist, user=True)):
                     self._buffer.append({"ts": time.time(), "type": "gist",
                                          "text": gist})
                     self._flush()
@@ -191,6 +203,70 @@ class MemoryStore:
                 return
         self._buffer.append({"ts": time.time(), "type": "fact", "text": text})
         self._flush()
+
+    # ------------------------------------------- 人设长期记忆（type="persona"）
+    @staticmethod
+    def _clean_persona_items(items: list[str]) -> list[str]:
+        """清洗人设条目：去空行、去列表符号、去重（保留首次出现的顺序）。"""
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in items or []:
+            text = str(raw or "").strip().lstrip("- ").strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            out.append(text)
+        return out
+
+    def set_persona_items(self, items: list[str]) -> int:
+        """整体替换人设长期记忆，落盘（原子写），返回写入条数。
+
+        和 add_fact 的差别：不走「子串包含」那套去重，也不参与
+        extract_facts —— 人设条目是老大手动维护的长期设定，
+        不能被自动抽取的事实混进来，语义会乱。
+
+        只重写 type="persona" 的行；turn/fact/gist 原样保留、顺序不变。
+        """
+        clean = self._clean_persona_items(items)
+        # 缓冲区里还没落盘的记录先写掉，别被整体重写冲掉
+        if self._buffer:
+            self._flush()
+        keep: list[str] = []
+        try:
+            if self.path.exists():
+                for line in self.path.read_text(encoding="utf-8").splitlines():
+                    s = line.strip()
+                    if not s:
+                        continue
+                    try:
+                        rec = json.loads(s)
+                    except json.JSONDecodeError:
+                        keep.append(line)      # 坏行原样留着，别弄丢
+                        continue
+                    if isinstance(rec, dict) and rec.get("type") == "persona":
+                        continue               # 旧的人设行丢掉，下面重写
+                    keep.append(line)
+        except Exception:
+            keep = []
+        ts = time.time()
+        new_lines = [json.dumps({"ts": ts, "type": "persona", "text": t},
+                                ensure_ascii=False) for t in clean]
+        payload = "\n".join(keep + new_lines)
+        if payload:
+            payload += "\n"
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp.open("w", encoding="utf-8", newline="\n") as f:
+                f.write(payload)
+            os.replace(tmp, self.path)   # 原子替换：写到一半崩了也不会丢记忆
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return 0
+        return len(new_lines)
 
     # ------------------------------------------------------------- 读
     def _all(self) -> list[dict[str, Any]]:
@@ -219,6 +295,29 @@ class MemoryStore:
         return [str(r.get("text") or "") for r in self._all()
                 if r.get("type") == "fact" and r.get("text")]
 
+    def persona_items(self) -> list[str]:
+        """人设长期记忆条目（type="persona"），按写入顺序。"""
+        out: list[str] = []
+        for r in self._all():
+            if r.get("type") != "persona":
+                continue
+            text = str(r.get("text") or "").strip()
+            if text:
+                out.append(text)
+        return out
+
+    def persona_block(self, max_items: int | None = None) -> str:
+        """人设长期记忆的文本块：一行一条，**不加** "- " 前缀。
+
+        加了前缀也会被 pet/card.py 的 _memory_block 剥掉，干脆不加。
+
+        取**前** N 条（页面上靠前的优先生效），上限见 PERSONA_MAX_ITEMS。
+        超出上限的条目照样存着，只是不进提示词。
+        """
+        n = PERSONA_MAX_ITEMS if max_items is None else int(max_items)
+        items = self.persona_items()[:max(0, n)]
+        return "\n".join(items)
+
     def turns(self, n: int | None = None) -> list[dict[str, Any]]:
         out = [r for r in self._all() if r.get("type") == "turn"]
         if n is not None:
@@ -240,7 +339,7 @@ class MemoryStore:
         for r in self.turns(n):
             speaker = SPEAKER_LABEL.get(str(r.get("speaker")), "小家伙")
             text = str(r.get("text") or "").strip()
-            if not text or is_gibberish(text):
+            if not text or is_gibberish(text, user=(str(r.get("speaker")) == "user")):
                 continue
             lines.append(f"{speaker}：{text}")
         return "\n".join(lines)

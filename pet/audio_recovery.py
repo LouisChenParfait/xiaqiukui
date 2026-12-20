@@ -55,6 +55,28 @@ class AudioRecovery:
             print(msg, flush=True)
 
     # ---------------------------------------------------------- 启动
+    @staticmethod
+    def _mic_is_exclusive(mic) -> bool:
+        """这个麦克风的端点是不是 **WDM-KS 独占**（会封掉所有输出端点）。
+
+        判据看它实际开在哪个 host api 上：
+          - WDM-KS  -> 独占（USB 声卡就是这种）：必须先输出后麦克风；
+          - 其它    -> 不独占：先麦克风后输出更稳。
+
+        实测（2026-12-07，Colorfire Pluto 换设备后踩到）：
+        写死「先输出」时，输出先开会把同卡的 MME 输入端点顶掉，
+        麦克风只好掉到 Realtek 空插孔 —— 老大换了设备等于没换。
+        """
+        try:
+            import sounddevice as sd
+            idx = int(mic._stream.device)
+            info = sd.query_devices(idx)
+            api = sd.query_hostapis(info["hostapi"])["name"]
+            return "WDM-KS" in api
+        except Exception:
+            # 判不出来就按「独占」处理（老规矩，保守）
+            return True
+
     def start(self) -> object | None:
         """开麦克风；成功返回 mic，失败返回 None（后端照常跑）。
 
@@ -64,19 +86,61 @@ class AudioRecovery:
         反过来先开输出，麦克风可能开不了（听不见你说话）——
         两者只能取一个，那就优先保证「她能出声」。
         """
-        if not self.player.enabled:
-            try:
-                self.player.start()
-            except Exception:
-                pass
         mic = None
+        # 先按「麦克风独占与否」决定顺序：
+        #   - 独占(WDM-KS)：先输出后麦克风（麦克风会封输出端点）
+        #   - 不独占(MME/WASAPI/DS)：先麦克风后输出
+        # 麦克风先开还有个好处：能第一时间知道它开在哪个端点上，
+        # 顺序判断也更准。
+        probe = None
         try:
-            mic = self._mic_factory()
-            if not mic.start():
-                mic = None
+            probe = self._mic_factory()
         except Exception as exc:
             self._say(f"[main] ⚠ 麦克风打开出错：{exc}")
-            mic = None
+
+        exclusive = True
+        if probe is not None:
+            try:
+                if not probe.start():
+                    probe = None
+                else:
+                    exclusive = self._mic_is_exclusive(probe)
+                    self._say(f"[main] 麦克风端点"
+                              f"{'独占(WDM-KS)' if exclusive else '不独占'}"
+                              f"，按此顺序开设备")
+            except Exception as exc:
+                self._say(f"[main] ⚠ 麦克风打开出错：{exc}")
+                probe = None
+
+        if exclusive:
+            # 麦克风已经开在 WDM-KS 上 = 独占，输出端点这时已经被封死了，
+            # 播放器再开必然超时 -> 她变成「有字没声」。
+            # 只能倒过来：关掉麦克风 -> 先把输出端点拿到手 -> 再用 WDM-KS 重开。
+            self._say("[main] 麦克风独占(WDM-KS)：先关掉它，把输出端点拿到手再重开")
+            try:
+                probe.stop()
+            except Exception:
+                pass
+            probe = None
+            if not self.player.enabled:
+                try:
+                    self.player.start()
+                except Exception:
+                    pass
+            try:
+                probe = self._mic_factory()
+                if probe is not None and not probe.start():
+                    probe = None
+            except Exception:
+                probe = None
+            mic = probe
+        else:
+            mic = probe
+            if not self.player.enabled:
+                try:
+                    self.player.start()
+                except Exception:
+                    pass
         if mic is None:
             self._say("[main] ⚠ 麦克风不可用，继续跑（她还能被 agent / MCP 叫起来说话，"
                       "但听不到你说话；插上麦克风或修好音频设备后重启即可）")

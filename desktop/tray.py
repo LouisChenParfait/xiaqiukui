@@ -39,6 +39,8 @@ WM_APP = 0x8000
 WM_NULL = 0x0000
 WM_TRAY = WM_APP + 1
 WM_COMMAND = 0x0111
+WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
+VK_ESCAPE = 0x1B
 WM_LBUTTONUP, WM_RBUTTONUP, WM_LBUTTONDBLCLK = 0x0202, 0x0205, 0x0203
 MF_STRING, MF_SEPARATOR, MF_CHECKED = 0x0000, 0x0800, 0x0008
 MF_POPUP = 0x0010
@@ -59,6 +61,7 @@ CMD_CHARACTER_BASE = 2000        # 2000 + 预设序号
 CMD_PERSONA_BASE = 2100          # 2100 + 性格序号
 CMD_VOICE_BASE = 2200            # 2200 + 音色序号
 CMD_OPEN_SELECTOR = 2300         # 打开角色选择页
+CMD_OPEN_MEMORY = 2301           # 打开人设长期记忆编辑页
 
 RUN_KEY = r"SoftwareMicrosoftWindowsCurrentVersionRun"
 APP_NAME = "HaruDesktopPet"
@@ -230,9 +233,12 @@ class TrayIcon:
             _mode = st.get("renderer_mode", "sprite")
             _names = {"sprite": "精灵表（原图集）",
                       "param": "参数化 SDF（v2）",
-                      "layered": "组件化分层（v3）"}
+                      "layered": "组件化分层（v3）",
+                      "webgl": "3D 桌宠（小柚）"}
             user32.AppendMenuW(menu, MF_STRING, CMD_TOGGLE_RENDERER,
                                "渲染方式：%s（点击切换）" % _names.get(_mode, _mode))
+            user32.AppendMenuW(menu, MF_STRING, CMD_OPEN_MEMORY,
+                               "人设长期记忆…")
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             # 「退出」留末位：菜单向上翻转时，最后一项正好在鼠标抬起的位置
             user32.AppendMenuW(menu, MF_STRING, CMD_QUIT_RELEASE,
@@ -329,6 +335,44 @@ def restore_foreground(prev) -> None:
             user32.SetForegroundWindow(prev)
     except Exception:
         pass
+
+
+def cancel_foreign_menus() -> int:
+    """关掉**别的程序**弹出来的菜单，返回关掉几个。
+
+    桌宠窗口是鼠标穿透的（WS_EX_TRANSPARENT）：右键点在她身上时，
+    这次右键**也会**被送到下层窗口（浏览器 / 资源管理器 / 终端），
+    那边会弹出它自己的右键菜单。桌宠的菜单是后弹的，会被压在下面
+    ——老大报的现象就是这个。
+
+    关「别的程序的菜单」试过三种：
+      * 抢前台 SetForegroundWindow：关不掉（跨进程只影响自己）
+      * 给菜单窗口发 WM_CANCELMODE：关不掉
+      * 给菜单窗口发 ESC：**能关掉**（菜单窗口收到 ESC 会结束跟踪）
+    所以用 ESC。代价：ESC 是键盘事件，正在追踪状态的那个菜单也会收到，
+    因此只能在**我们自己的菜单还没弹出来之前**调用
+    （自己的菜单在追踪时收到 ESC，会跟着一起关掉）。
+    """
+    killed = 0
+
+    EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, lparam):
+        nonlocal killed
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        # 弹出菜单的窗口类名固定是 #32768
+        if buf.value == "#32768" and user32.IsWindowVisible(hwnd):
+            user32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0)
+            user32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0)
+            killed += 1
+        return True
+
+    try:
+        user32.EnumWindows(EnumProc(cb), 0)
+    except Exception:
+        pass
+    return killed
 
 
 def show_popup_menu(items, x: int = 0, y: int = 0, hwnd=None) -> int:

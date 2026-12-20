@@ -57,6 +57,8 @@ sys.path.insert(0, str(ROOT))
 from pet.agent_bridge import AgentBridge, AgentEvent      # noqa: E402
 from pet.backend import build_backend, describe_backends   # noqa: E402
 from pet.dialogue import Dialogue, DialogueConfig          # noqa: E402
+from pet.strategy import Strategist                      # noqa: E402
+from pet.mcp_protocol import MCPClient                  # noqa: E402
 from pet.memory import MemoryStore                         # noqa: E402
 
 
@@ -95,7 +97,10 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="说话活泼度，越高越发散")
     ap.add_argument("--top-k", type=int, default=25)
     ap.add_argument("--top-p", type=float, default=1.0)
-    ap.add_argument("--guidance-scale", type=float, default=1.5)
+    ap.add_argument("--guidance-scale", type=float, default=1.75,
+                    help="音频引导强度（官方有效范围 1~2）：越大越贴参考音的音色，"
+                         "越小越发散。老大的参考音是女声，但聊久了模型会往"
+                         "老大的男声上滑，所以默认取 1.75（比官方默认 1.5 更贴音色）")
     ap.add_argument("--list-personas", action="store_true")
     ap.add_argument("--list-backends", action="store_true")
     ap.add_argument("--list-mics", action="store_true", help="列出所有输入设备后退出")
@@ -155,6 +160,34 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--port", type=int, default=8999, help="UI/SSE 端口")
     ap.add_argument("--agent-port", type=int, default=27420, help="HTTP MCP 端口")
     ap.add_argument("--no-agent", action="store_true", help="不启动 HTTP MCP server")
+    ap.add_argument("--brain", default="rule", choices=["rule", "mcp", "local"],
+                    help="事件台词怎么来。rule=固定模板池（默认）；"
+                         "local=本地 MiniCPM5-1B 经 MCP 出台词（不出网）；"
+                         "mcp=外部 agent（MCPClient 自己 spawn 的命令）")
+    ap.add_argument("--asr", default="medium",
+                    choices=["off", "tiny", "base", "small", "medium"],
+                    help="离线 ASR（记忆链）：把老大说的话转成文字写进记忆。\n"
+                         "off=不启用；medium 默认（简体+标点，最准，CPU 上慢一点）。\n"
+                         "base 快但乱（实测把「你怎么才来呀」转成「你個操作你什麼才來呀」）。\n"
+                         "本机 HF 缓存里这些模型都在，不用联网；跑在 CPU 上，不占显存。")
+    ap.add_argument("--log-file", default="",
+                    help="把 stdout/stderr 双写进这个文件（崩溃留证据）。"
+                         "顺便开 faulthandler：SIGABRT/SIGSEGV 这类 C 层"
+                         "崩溃也会写进去，不用对着空白窗口猜。")
+    ap.add_argument("--local-brain-model", default=r"D:\hf_models\MiniCPM5-1B",
+                    help="本地模型目录（--brain local）")
+    ap.add_argument("--local-brain-device", default="auto",
+                    choices=["auto", "cpu", "cuda"],
+                    help="本地模型跑哪：auto=显存够就用 cuda，否则 cpu")
+    ap.add_argument("--strategist", default="off", choices=["off", "local"],
+                    help="军师：谁给话题抓手。off=不要；local=本地小模型"
+                         "在后台说「老大最近在聊什么」，抓手进的是提示词，"
+                         "不是她的嘴（所以不延迟）")
+    ap.add_argument("--strategy-rebuild-interval", type=float, default=90.0,
+                    help="军师换了话题后，至少隔多少秒才重建会话"
+                         "（重建才会把新料带进她的提示词；隔太短会话会被拆碎）")
+    ap.add_argument("--mcp-agent-command", default="",
+                    help="--brain mcp 时要 spawn 的外部 agent 命令（空格分隔）")
     ap.add_argument("--idle-seconds", type=float, default=240.0,
                     help="安静多久后让桌宠自己嘟囔一句（秒）。\n"
                          "默认 4 分钟；0=不主动说话")
@@ -323,8 +356,31 @@ def _choose_backend(args) -> str:
     raise SystemExit(1)
 
 
+def setup_console() -> None:
+    """让控制台能显示中文。
+
+    不靠批处理里的 chcp：那台机器上 PATH 少了 System32 时 chcp 会找不到，
+    于是 Python 的 UTF-8 输出全是乱码。这里自己把控制台代码页设成 65001。
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.SetConsoleOutputCP(65001)
+        k.SetConsoleCP(65001)
+    except Exception:
+        pass
+
+
 def main() -> int:
+    setup_console()
     args = _build_parser().parse_args()
+
+
+    if getattr(args, "log_file", ""):
+        from pet.logtee import install as _install_logtee
+        _install_logtee(args.log_file)
 
     if args.list_personas:
         from pet.card import list_personas
@@ -353,7 +409,8 @@ def main() -> int:
         return 0
 
     # 启动时选模型（4B / 122B）。--mock 和各个 --list-* 都不问。
-    if not args.mock:
+    # 显式给了 --backend 就不再问（老写好的脚本里带 --backend 也没用）
+    if not args.mock and args.backend == "auto":
         args.backend = _choose_backend(args)
     # llama 后端默认用本机的 GGUF 目录，别去 HF 现下 72GB
     if args.backend == "llama" and not args.gguf:
@@ -362,9 +419,10 @@ def main() -> int:
             args.gguf = str(_local)
 
     from ui_server import (emit, emit_speak, serve as serve_ui, set_mute_target,
-                         set_pet_state, set_character_target,
-                         set_current_character, emit_character,
-                         set_shutdown_target)
+                       set_pet_state, set_character_target,
+                       set_current_character, emit_character,
+                       set_shutdown_target, set_backend_ready,
+                           set_strategy_target)
     from pet.characters import resolve as resolve_character
 
     # 三轴解析：预设 + 覆盖。形象给桌宠窗口，人设/音色给后端。
@@ -377,11 +435,31 @@ def main() -> int:
         args.reference = spec["voice_path"]
     print(f"[main] 角色 {spec['character']}：形象 {spec['sprite']} "
           f"| 性格 {spec['persona']} | 音色 {spec['voice']}", flush=True)
+    print(f"[main] 音频引导 {args.guidance_scale}（越大越贴参考音音色，官方范围 1~2）",
+          flush=True)
     from pet.player import AudioPlayer
 
     memory = MemoryStore(args.memory, recent_facts=not args.no_recent_facts)
     print(f"[main] 记忆文件：{memory.path}"
           f"（事实化短期记忆：{'开' if memory.recent_facts else '关'}）", flush=True)
+
+    # ---- 记忆链：离线 ASR
+    # 模型是语音对话模型（直接吃音频），它能听懂老大说什么；
+    # 但记忆系统只记她的台词，老大说了什么从来没进过 memory.jsonl。
+    # 这里用 faster-whisper 在 CPU 上把老大每一段话转成文字写进记忆，
+    # 记忆才有「老大刚说了什么」，下一轮提示词才带得上。
+    asr_worker = None
+    if getattr(args, "asr", "off") and args.asr != "off":
+        try:
+            from pet.asr import build_worker
+            # autostart=False：等模型装好再起 ASR 子进程。
+            # 两个进程同时初始化 OpenMP/cuDNN 会跟 CUDA 驱动撞车，
+            # 偶发 0xc000001d 把后端整个打没（真机事故 2026-12-17）。
+            asr_worker = build_worker(args.asr, autostart=False)
+            print(f"[main] 离线 ASR 已启用（{args.asr}，CPU）："
+                  "老大说的话会被转写成文字写进记忆", flush=True)
+        except Exception as exc:
+            print(f"[main] 离线 ASR 起不来，记忆链这一环先空着：{exc}", flush=True)
 
     # 「退出并释放后端内存」用：桌宠窗口发 /shutdown -> 这个事件让主循环收工，
     # finally 把模型 / 音频 / 麦克风全放掉，进程退出，几十 GB 内存立刻还回来。
@@ -398,8 +476,16 @@ def main() -> int:
     say_q: "queue.Queue[tuple[str, str]]" = queue.Queue()
 
     def on_agent_event(ev: AgentEvent) -> None:
-        kind = {"working": "cpu_busy", "thinking": "cpu_busy", "waiting": "idle_long",
+        kind = {"working": "cpu_busy", "thinking": "cpu_busy",
                 "done": "git_commit", "error": "gpu_hot"}.get(ev.status, "agent_say")
+        # ??????????2026-12-20 ??????
+        #
+        # ?waiting??? agent ?????????????????????
+        # ?????????????? idle_long????????????
+        # ???? + 60 ????????????????????????
+        # ????????????????????????????????
+        if ev.status == "waiting":
+            kind = "agent_say" if ev.text else "idle_long"
         act = {"happy": "naughty", "sleep": "idle_long", "pet": "back_online",
                "angry": "gpu_hot"}.get(ev.action, "")
         if ev.text:
@@ -471,10 +557,12 @@ def main() -> int:
 
     dialogue = Dialogue(
         backend, memory, player=player, config=cfg,
+        asr=asr_worker,
         voice_id=spec.get("voice", ""), voice_path=args.reference or "",
         on_text=lambda t, k: emit(t, k),
         on_sentence=lambda s, k: emit(s, k),
-        on_speak=lambda what, level=0.0: emit_speak(what, "", level=level),
+        on_speak=lambda what, level=0.0, phoneme="": emit_speak(
+            what, phoneme, level=level),
         on_state=set_pet_state,
         on_diag=lambda msg: print(f"[turn] {msg}", flush=True),
     )
@@ -499,11 +587,152 @@ def main() -> int:
     set_character_target(apply_character)
     set_current_character(spec)
 
+    # ---- 人设长期记忆（老大在菜单里维护的那份）
+    # ui_server 不认识 MemoryStore，靠回调解耦；
+    # ui_server.py 里那两个注册函数是并行加的，这里做了降级，
+    # 万一还没到位也不至于把后端带崩。
+    try:
+        from ui_server import (set_persona_memory_target,
+                               set_persona_memory_apply_target)
+    except ImportError:
+        set_persona_memory_target = None
+        set_persona_memory_apply_target = None
+
+    def _persona_items() -> list:
+        try:
+            return list(memory.persona_items())
+        except Exception:
+            return []
+
+    def _push_persona_event(items) -> None:
+        """把长期记忆推给 3D 页面（/events 的 kind="persona"）。
+
+        桌宠那边靠它把「她的性格基调」当所有表情的底色。
+        """
+        text = "；".join(str(x).strip() for x in (items or []) if str(x).strip())
+        if not text:
+            return
+        try:
+            emit(text, "persona")
+        except Exception:
+            pass
+
+    def _persona_save(items) -> list:
+        try:
+            # set_persona_items 返回的是「写了几条」，不是条目本身
+            memory.set_persona_items(items)
+        except Exception as exc:
+            print(f"[main] 长期记忆落盘失败：{exc}", flush=True)
+            return _persona_items()
+        saved = _persona_items()
+        try:
+            dialogue.set_persona_memory(True)   # 下一轮重建会话
+        except Exception:
+            pass
+        _push_persona_event(saved)
+        print(f"[main] 长期记忆已更新（{len(saved)} 条），下一轮重建会话",
+              flush=True)
+        return saved
+
+    def _persona_apply() -> bool:
+        try:
+            dialogue.set_persona_memory(True)
+            return True
+        except Exception:
+            return False
+
+    if set_persona_memory_target is not None:
+        try:
+            set_persona_memory_target(_persona_items, _persona_save)
+            if set_persona_memory_apply_target is not None:
+                set_persona_memory_apply_target(_persona_apply)
+            _push_persona_event(_persona_items())
+        except Exception as exc:
+            print(f"[main] 长期记忆接口没接上：{exc}", flush=True)
+
     # ---- 事件源（路线 A）：GPU 发烫 / git 提交 / 空闲 → 让团团伙一句
     from pet.brain import Brain
     from pet.events import EventBus
     bus = EventBus(ROOT, mock=args.mock, idle_seconds=args.idle_seconds)
-    brain = Brain(mode="rule", memory=memory)
+
+    def _spawn_decide(brain, ev, out_q):
+        """后台算台词：本地模型推理 1~3 秒，不能挡住主循环读麦克风。
+
+        算完把台词塞进 out_q，主循环下一轮会取出来让团团伙说。
+        同一时刻只允许一个推理在跑（本地模型是独占的，排队更稳）。
+        """
+        import threading
+        if getattr(_spawn_decide, "_busy", False):
+            return
+        _spawn_decide._busy = True
+
+        def _worker():
+            try:
+                text = brain.decide(ev).text
+                if text:
+                    out_q.put((text, ev.kind))
+            except Exception as exc:
+                print("[main] 算台词出错：%s" % exc, flush=True)
+            finally:
+                _spawn_decide._busy = False
+
+        threading.Thread(target=_worker, daemon=True, name="brain-decide").start()
+
+    # ---- 台词来源：rule（模板池）/ local（本地 MiniCPM5-1B）/ mcp（外部 agent）
+    brain = None
+    local_client = None
+    if args.brain in ("local", "mcp"):
+        if args.brain == "local":
+            # 本地模型：spawn 一个子进程跑 pet.local_brain_server，
+            # 全程本地推理、不出网、不占 122B 的显存（模型在子进程里）。
+            cmd = [sys.executable, "-m", "pet.local_brain_server",
+                   "--model", args.local_brain_model,
+                   "--device", args.local_brain_device]
+            print("[brain] 本地模型：%s（device=%s）" % (
+                args.local_brain_model, args.local_brain_device), flush=True)
+            client = MCPClient(cmd, cwd=str(ROOT), timeout=120.0)
+            local_client = client
+            brain = Brain(mode="mcp", memory=memory, mcp=client,
+                          mcp_tool="think", mcp_direct=True)
+
+        else:
+            raw_cmd = (args.mcp_agent_command or "").strip()
+            if not raw_cmd:
+                print("[brain] --brain mcp 需要 --mcp-agent-command", flush=True)
+                return 2
+            cmd = raw_cmd.split()
+            print("[brain] 外部 agent：%s" % " ".join(cmd), flush=True)
+            client = MCPClient(cmd, cwd=str(ROOT), timeout=60.0)
+            brain = Brain(mode="mcp", memory=memory, mcp=client,
+                          mcp_tool="get_system_status", mcp_direct=False)
+    if brain is None:
+        brain = Brain(mode="rule", memory=memory)
+
+    # ---- 军师：小模型当话题参谋（抓手只进提示词，不进嘴）
+    # 事件台词还是用手写模板池：1B 小模型出的台词实测不行
+    #（出现过「大哥，我马上会！」这种），军师只管「老大最近在聊什么」。
+    if args.strategist == "local":
+        if local_client is None:
+            cmd = [sys.executable, "-m", "pet.local_brain_server",
+                   "--model", args.local_brain_model,
+                   "--device", args.local_brain_device]
+            print(f"[brain] 军师：本地模型 {args.local_brain_model}"
+                  f"（device={args.local_brain_device}）", flush=True)
+            local_client = MCPClient(cmd, cwd=str(ROOT), timeout=120.0)
+        strategist = Strategist(
+            client=local_client, memory=memory,
+            user_name=args.user_name,
+            rebuild_interval=args.strategy_rebuild_interval,
+            on_error=lambda e: print("[军师] 算不出来：%s" % e, flush=True),
+            on_line=lambda s: print("[军师] %s" % s, flush=True))
+        dialogue.strategist = strategist
+        try:
+            set_strategy_target(lambda: strategist.stats())
+        except Exception:
+            pass
+        print("[brain] 军师已挂上：小模型在后台给话题抓手"
+              "（重建会话限流 %.0f 秒）" % args.strategy_rebuild_interval,
+              flush=True)
 
     if args.mock:
         from pet.backend import MockBackend
@@ -514,6 +743,16 @@ def main() -> int:
             emit(text, ev.kind)
             time.sleep(1.2)
         return 0
+
+    # ---- 先加载模型（主线程；这时候进程里还没有任何音频原生线程）
+    # 这一步会 import torch 并初始化 CUDA。真机事故（2026-12-20）：之前模型是
+    # 在**麦克风和输出都开着**的时候加载的 —— torch 加载 CUDA DLL 的那一刻，
+    # PortAudio 的原生回调线程正在跑（而且那次麦克风的第一个候选还超时了，
+    # 留下一个半开着的原生线程），撞出 0xC0000005 访问冲突（C 层崩、不留
+    # traceback），后端连续两次都起不来。现在把模型加载挪到开音频设备之前：
+    # 这一步跑的时候，进程里只有主线程。
+    print("[main] 加载模型，跑开场预热…", flush=True)
+    dialogue.start()
 
     # ---- 麦克风 + 输出（顺序很重要，见 pet/audio_recovery.py）
     from pet.mic import MicInput
@@ -531,14 +770,21 @@ def main() -> int:
 
     import numpy as np
     silence = np.zeros(3200, dtype=np.float32)
+    # 模型（torch/CUDA/cuDNN）装好了，现在再起 ASR 子进程（ctranslate2
+    # 那套 OpenMP + cuDNN）。两边不同时初始化，就避开了 0xc000001d。
+    if asr_worker is not None:
+        try:
+            if asr_worker.start():
+                print("[main] 离线 ASR 子进程已就绪（模型装好后起，避开 CUDA 初始化撞车）", flush=True)
+        except Exception as exc:
+            print(f"[main] ASR 子进程起不来：{exc}", flush=True)
 
-    print("[main] 加载模型，跑开场预热…", flush=True)
-    dialogue.start()
+    set_backend_ready(True)   # 模型上 GPU 了，/status 的 ready 从这里起才为真
     # 输出开不了就后台退避重试：Windows 音频服务恢复后自动接管。
     audio.start_retry()
 
-    # 模型加载期间麦克风一直在录，队列里积压的是几分钟前的旧声音：
-    # 丢掉它们，否则她要「按旧声音回答」，而且麦克风会一直慢 1~2 秒。
+    # 模型现在是在开麦之前加载的，这里理论上没有积压；
+    # 留着这一手，万一以后有人改了顺序，也不至于「按旧声音回答」。
     dropped = mic.flush() if mic is not None else 0
     if dropped:
         print(f"[main] 清掉加载期间积压的 {dropped} 帧麦克风音频（麦克风延迟归零）",
@@ -572,7 +818,13 @@ def main() -> int:
                 last_event_poll = now
                 try:
                     for ev in bus.poll():
-                        say_q.put((brain.decide(ev).text, ev.kind))
+                        # 本地模型推理要 1~3 秒，同步调会卡住主循环，
+                        # 期间麦克风一帧不读 -> 用户说的话直接丢掉。
+                        # 所以丢到后台线程去算，算完再塞回 say_q。
+                        if args.brain in ("local", "mcp"):
+                            _spawn_decide(brain, ev, say_q)
+                        else:
+                            say_q.put((brain.decide(ev).text, ev.kind))
                 except Exception:
                     pass
 
@@ -625,12 +877,23 @@ def main() -> int:
                 ps = player.pushed_samples
                 ys = player.played_samples
                 drift = (ps - ys) / 24000.0
+                # 「用户耳朵听到的」断续情况：真正播进声卡的波形里，
+                # 话说到中间被塞了几段短静音（cuts）和欠载（underruns）。
+                try:
+                    gs = player.output_gap_stats(12.0)
+                except Exception:
+                    gs = {"cuts": 0, "cut_s": 0.0, "voiced_s": 0.0}
                 print(f"[run] 循环 {st['loop_ms']:.0f}ms 推理 {st['infer_ms']:.0f}ms "
                       f"节拍等 {st['pace_wait']:.0f}ms 麦滞后 {st['mic_lag']:.0f}ms | "
                       f"队列 {st['queue']} (均 {dp['avg']:.1f} 深 {dp['min']}~{dp['max']}) | "
                       f"空转 {dp['underruns']} 丢帧 {dp['drops']} | "
+                      f"| 断续 {gs["cuts"]}段/{gs["cut_s"]:.1f}s "
+                      f"声{gs["voiced_s"]:.1f}s | "
                       f"推播差 {drift:+.1f}s | 播出声 {player.played_peak:.3f} "
                       f"| 打断 {st['interrupts']} | 无声轮 {st['silent_turns']} "
+                      f"| 跑飞 {st['degenerate_turns']} 照抄 {st['parrot_turns']} "
+                      f"| 啸叫 {st['howl_triggers']} | 重建 {st['recovery_rebuilds']} "
+                      f"| 记忆 {dialogue.asr_texts}条(丢回声{dialogue.asr_echo_drops}) 事实卡{len(memory.facts())} "
                       f"| 静音 {'开' if getattr(player, 'muted', False) else '关'} "
                       f"| 本轮出声 {st['turn_audible']} | {st['phase']}",
                       flush=True)
@@ -644,7 +907,8 @@ def main() -> int:
                 if mic_silent == 20:
                     print("[mic] ⚠ 连续 20 秒没收到任何声音，她听不见你。"
                           "检查 Windows「声音 → 输入」里麦克风是不是被静音/静音了，"
-                          "或者输入设备选错了（这里用的是 USBAudio2.0）。", flush=True)
+                          "或者输入设备选错了（后端会用系统默认的输入设备；"
+                          "设备是死的会自动换一个，但换之前这段她听不见）。", flush=True)
                 elif mic_silent == 300:
                     print("[mic] ⚠ 麦克风还是没信号（5 分钟了）。", flush=True)
     except KeyboardInterrupt:

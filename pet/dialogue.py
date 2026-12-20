@@ -37,7 +37,9 @@ from typing import Any
 from .card import (HISTORY_MODE_FACTS, HISTORY_MODE_QUOTE, build_line_prompt,
                     build_system_prompt)
 from .echo import EchoDetector
+from .howl import HowlDetector
 from .utterance import UtteranceAssembler, longest_common_substring
+from .voice_guard import VoiceGuard, describe_f0, reference_f0
 
 SAMPLE_RATE = 24000
 FRAME_SAMPLES = 3200
@@ -72,6 +74,16 @@ class DialogueConfig:
                                          # 实测会把「它自己的回声」当成插话，
                                          # 结果它总在半个字上被自己打断（抽风）
     echo_guard: float = 3.0             # 回声闸：它说话时，麦克风要超过阈值×这个倍数才算插话
+    degenerate_frames: int = 20        # 跑飞判定：声音帧到这个数才开始查
+    degenerate_gap_frames: int = 12    # 距上次出新字超过这么多帧（≈1.6s）就算跑飞
+    degenerate_chars: int = 8          # 同时总字数不能超过这个（正常说话不会）
+    degenerate_cooldown: float = 2.0   # 切断后麦克风静音几秒（断掉「垃圾→麦克风→新一轮」）
+    howl_hold_frames: int = 8         # 声学看门狗：连续多少帧可疑才判定（8帧≈0.53s，0 = 关闭）
+    howl_hf_ratio: float = 0.8        # 声学看门狗：高频(>4kHz)能量占比阈值
+    howl_bandwidth_hz: float = 5.0    # 声学看门狗：谱峰 3dB 带宽上限（窄带确认）
+    howl_drift_hz: float = 30.0       # 声学看门狗：帧间主导峰漂移上限
+    degenerate_text_frames: int = 8   # 跑飞判定：连续这么多帧都在出字、却一帧声音都没有（音频头哑了）
+    degenerate_min_chars: int = 3    # 少于这么多字不作废（开场白本来就没几个字）
     require_audible: bool = True        # 只有这一轮真的出声了才允许被打断（见 feed()）
     audible_rms: float = 0.002          # 「出声」的判定电平（和语音门控一个量级）
     barge_wait_seconds: float = 6.0     # 这一轮一直没出声时，最多等这么久就放开打断
@@ -99,7 +111,7 @@ class Dialogue:
     """
 
     def __init__(self, backend, memory=None, *, player=None, config=None,
-                 reference=None, asr=None,
+                 reference=None, asr=None, strategist=None,
                  voice_id: str = "", voice_path: str = "",
                  on_text=None, on_sentence=None, on_speak=None, on_state=None,
                  on_diag=None):
@@ -108,7 +120,21 @@ class Dialogue:
         self.player = player
         self.cfg = config or DialogueConfig()
         self.reference = reference
+        # 军师（小 LLM）：后台给「下一轮往哪深聊」的抓手
+        self.strategist = strategist
         self.asr = asr
+        # 离线 ASR（记忆链）：把老大说的话转成文字，写进记忆。
+        # 没有这一步，模型虽然听得懂老大说什么，但「老大说了什么」
+        # 永远进不了 memory.jsonl，她每轮都像第一次见面。
+        self._asr_out = getattr(asr, "out", None) if asr is not None else None
+        self._user_chunks: list = []   # 老大这一段话的音频（过完回声闸的有声帧）
+        self._user_frames = 0          # 这一段攒了多少帧
+        self._user_silence = 0         # 连续静音帧数
+        self._user_gap_frames = 12     # 连续静音多少帧算「这段说完了」（≈1.6s）
+        self._user_min_frames = 3      # 少于 3 帧（0.4s）不算说话
+        self._user_max_frames = 300    # 40 秒封顶，超了也切
+        self.asr_texts = 0             # 转写出来的条数（诊断）
+        self.asr_echo_drops = 0        # 被当成回声丢掉的条数（诊断）
         self.on_text = on_text
         self.on_sentence = on_sentence
         self.on_speak = on_speak
@@ -138,12 +164,21 @@ class Dialogue:
         self._turn_peak_level = 0.0         # 这一轮模型音频的最高电平（诊断用）
         self._turn_frames: list[tuple] = []  # 这一轮每帧的 (token, text, rms)（诊断用）
         self._turn_text_chars = 0          # 这一轮模型说了几个字（诊断用）
+        self._turn_text_gap = 0            # 距上次出新字过了几帧（跑飞判定用）
+        self._turn_text_frames = 0         # 这一轮里有多少帧**出了新字**（音频头哑掉的判据）
+        self._turn_frames_count = 0        # 这一轮一共处理了多少帧（跑飞判定 + 诊断用）
+        self._turn_bursts = 0              # 这一轮里有几段「有声」（诊断：碎块检测用）
+        self._turn_in_voice = False        # 上一帧有没有声（数「有声段」用）
         self._turn_parrot = False            # 这一轮是不是在照抄提示词（背角色卡）
+        self._turn_degenerate = False        # 这一轮是不是模型跑飞（有声没字）
         self._prompt_text = ""               # 当前会话的提示词（判「照抄」用）
         # 回声闸的**比对基准**：一般等于当前提示词；「照说这一句」时改成
         # 去掉台词本身的角色卡（见 _line_basis）。
         self._echo_basis = ""
         self._turn_id = 0                  # 轮次编号（打给播放器当标签）
+        # 落盘用的单调序号。_turns 会在重建会话时归零，拿它当文件名
+        # 会把上一轮的诊断文件直接覆盖掉（真机排查时最需要的就是历史）。
+        self._dump_seq = 0
         self.silent_turns = 0             # 「只有文字没有声音」的轮次数（诊断）
         self._barge_wait = 0              # 这一轮里被「等首个音」压住的插话帧数
         self._hold_sentences: list[str] = []   # 还没出声，先攒着的整句
@@ -158,6 +193,33 @@ class Dialogue:
         self._kind = "user_talk"
         self._stop = False
         self.interrupts = 0        # 被插话打断的次数（诊断）
+        # 跑飞切断后的「麦克风冷静期」截止时刻（time.monotonic 基准）。
+        # 见 feed()：这段时间把麦克风静音再喂模型，
+        # 断掉「垃圾音→麦克风→新一轮」的闭环。
+        self._degenerate_until = 0.0
+        self.degenerate_turns = 0      # 被诊断为跑飞的轮次（诊断用）
+        # 声学看门狗（pet/howl.py）：抓模型输出崩塌成单频纯音。
+        # 真机录到的啸叫就是这一种：9.6kHz 纯音连着响 39.7 秒。
+        # 文字判据要等 20 个有声帧（2.7s）才动手，这道只要 0.5~1.2s，
+        # 而且不依赖模型有没有吐字。
+        self.howl = None
+        if getattr(self.cfg, "howl_hold_frames", 0) > 0:
+            try:
+                self.howl = HowlDetector(
+                    sample_rate=SAMPLE_RATE,
+                    hf_ratio=self.cfg.howl_hf_ratio,
+                    hold_frames=self.cfg.howl_hold_frames,
+                    max_bandwidth_hz=self.cfg.howl_bandwidth_hz,
+                    max_drift_hz=self.cfg.howl_drift_hz)
+            except Exception:
+                self.howl = None
+        self.howl_triggers = 0        # 被声学看门狗抓到的次数（诊断用）
+        self.parrot_turns = 0          # 被判为「照抄提示词」的轮次（诊断用）
+        self.recovery_rebuilds = 0     # 塌方后重建会话的次数（诊断用）
+        self._last_recovery = 0.0      # 上一次塌方恢复的时刻（别连着重建）
+        self._textonly_streak = 0       # 连续几轮被判「只吐字不出声」
+        self._textonly_disabled = False  # 连续多次就自动降级（这个形态不是跑飞）
+        self._pending_recovery = False  # 这一轮正在做塌方恢复（软重建要让位）
         self.infer_ms = 0.0         # 最近一帧的推理耗时（ms）
         self.infer_avg = 0.0
         self.infer_max = 0.0
@@ -173,11 +235,17 @@ class Dialogue:
         self._lock = threading.RLock()
         self._pending_persona: str | None = None
         self._pending_voice: tuple | None = None
+        self._pending_memory = False   # 长期记忆改了，等主线程重建会话
         # 当前生效的音色（用于判断「音色是不是真的变了」——
         # 只换形象/只换性格时不该重建会话）
         self.voice_id = voice_id
         self.voice_path = voice_path
         self.last_allowed = True             # 诊断用：本帧有没有被静音
+        # 音色漂移看门狗：她的声音滑向老大（男声）时主动拉回来
+        self.voice_guard = None
+        self.voice_drifts = 0          # 音色漂移并被拉回来的次数（诊断）
+        self._voice_checked_at = 0.0
+        self._voice_cooldown_until = 0.0
 
     # ---------------------------------------------------------- 提示词
     def _facts(self) -> str:
@@ -185,6 +253,20 @@ class Dialogue:
 
     def _history(self) -> str:
         return self.memory.history_block() if self.memory else ""
+
+    def _persona_memory(self) -> str:
+        """人设长期记忆（老大在菜单里手动维护的那份）。
+
+        跟事实卡是两回事：事实卡是「最近聊到的事」，会过期、会滚动；
+        这份是「她一直该记得的事」，每一轮都在。
+        """
+        if not self.memory:
+            return ""
+        try:
+            fn = getattr(self.memory, "persona_block", None)
+            return fn() if fn else ""
+        except Exception:
+            return ""
 
     def _history_mode(self) -> str:
         """这次会话的记忆注入策略。
@@ -204,10 +286,49 @@ class Dialogue:
         return HISTORY_MODE_QUOTE
 
     def _chat_prompt(self) -> str:
+        kw = dict(persona=self.cfg.persona, facts=self._facts(),
+                  history=self._history(), other_name=self.cfg.user_name,
+                  history_mode=self._history_mode())
+        mem = self._persona_memory()
+        strat = self._strategy_line()
+        if mem or strat:
+            try:
+                return build_system_prompt(
+                    "user_talk", "老大就在旁边，随便聊点什么",
+                    persona_memory=mem, strategy=strat, **kw)
+            except TypeError:
+                pass      # card.py 还没这个参数：先不注入，别把后端带崩
         return build_system_prompt(
-            "user_talk", "老大就在旁边，随便聊点什么",
-            persona=self.cfg.persona, facts=self._facts(), history=self._history(),
-            other_name=self.cfg.user_name, history_mode=self._history_mode())
+            "user_talk", "老大就在旁边，随便聊点什么", **kw)
+
+    def _strategy_line(self) -> str:
+        """军师给的抓手（没有军师 / 还没算出来就是空串）。"""
+        if self.strategist is None:
+            return ""
+        try:
+            return str(self.strategist.latest or "").strip()
+        except Exception:
+            return ""
+
+    def _after_turn(self) -> None:
+        """一轮说完之后：让军师算一条抓手；料变了就重建会话。
+
+        为什么要有「重建会话」这一步：系统提示词只在会话重建时更新，
+        军师的话不会自己长进提示词里。重建之后她手里才有新料。
+        """
+        if self.strategist is None:
+            return
+        try:
+            self.strategist.request()
+        except Exception:
+            pass
+        try:
+            if self.strategist.consume_rebuild_request():
+                self._diag("军师换了新话题，重建会话把新料带进来")
+                self._rebuild(self._chat_prompt(), speak_first=False,
+                              echo_basis=self._card_basis())
+        except Exception as exc:
+            self._diag("军师重建失败：%s" % exc)
 
     def _card_basis(self) -> str:
         """回声闸的比对基准：**只有角色卡**，不含事实卡、不含历史原话。
@@ -272,6 +393,7 @@ class Dialogue:
         self.backend.open(prompt, reference=self.reference,
                           speak_first=self.cfg.speak_first)
         self._session_ready = True
+        self._setup_voice_guard()
         self._last_rebuild = time.monotonic()
         # 默认 speak_first=False：让它等老大先开口。
         #
@@ -354,6 +476,18 @@ class Dialogue:
         self._turn_audible = False
         self._turn_speaker_audible = False
         self._turn_voice_frames = 0
+        self._turn_text_gap = 0
+        self._turn_text_frames = 0
+        self._turn_frames_count = 0
+        self._turn_bursts = 0
+        self._turn_in_voice = False
+        self._turn_degenerate = False
+        # 注意：_textonly_streak / _textonly_disabled **不在这里复位**。
+        # 塌方恢复会重建会话、会调用 _reset_turn，在这里复位的话
+        # 「连续两轮就降级」这条保险永远不生效 -> 砍一轮、重建一轮，
+        # 又踩同一个坑 -> 无限循环（真机日志里 重建 4->6 就是这么来的）。
+        if self.howl is not None:
+            self.howl.reset()
         self._hold_sentences = []
         self._hold_text = ""
         self._turn_parrot = False
@@ -368,6 +502,18 @@ class Dialogue:
         if not self._session_ready:
             return None
         now = time.monotonic()
+        # 跑飞冷却：刚切断一轮跑飞，她外放的那段垃圾还在麦克风里回荡
+        # （麦克风本身有 0.2s 延迟，回声还要再晚一点）。这段时间把麦克风静音
+        # 再喂模型，否则模型把这段垃圾当成「老大在说话」，又开一轮、又跑飞——
+        # 啸叫就是这么一圈圈转起来的。
+        if now < self._degenerate_until:
+            try:
+                import numpy as np
+                if pcm is not None:
+                    pcm = np.zeros_like(np.asarray(pcm, dtype=np.float32))
+            except Exception:
+                pass
+            voiced = False
         if voiced:
             # 回声闸：它正在说话时，麦克风很可能把它的声音收了进去（输出输入同一个
             # USB 声卡，喇叭离麦又近）。不挡住的话它会**自己把自己打断**——
@@ -421,6 +567,10 @@ class Dialogue:
         if self._last_feed:
             self.loop_ms = (t_infer - self._last_feed) * 1000.0
         self._last_feed = t_infer
+        # ---- 记忆链：攒老大说的话，转写后写进记忆
+        # 到这里 voiced 已经被回声闸改过了，是「真的有人在说话」。
+        self._collect_user_audio(pcm, voiced)
+        self._drain_asr()
         frame = self.backend.step(pcm)
         dt = (time.monotonic() - t_infer) * 1000.0
         self.infer_ms = dt
@@ -446,6 +596,116 @@ class Dialogue:
         except Exception:
             return False
         return bool(info.get("echo"))
+
+    # ---------------------------------------------------------- 记忆链（ASR）
+    def _collect_user_audio(self, pcm, voiced: bool) -> None:
+        """攒老大说话的音频，等这一段说完就交给离线 ASR 转写。
+
+        为什么单独攒：模型吃的是音频，它能听懂；但**记忆系统要的是文字**。
+        没有这一步，老大说了什么永远进不了 memory.jsonl，她每轮都失忆。
+
+        只收「过完回声闸」的帧：她说话时麦克风会收进她自己的声音，
+        那些帧已被回声闸判成 voiced=False，进不了这个缓冲。
+        """
+        if self.asr is None or pcm is None:
+            return
+        try:
+            import numpy as np
+            arr = np.asarray(pcm, dtype=np.float32).reshape(-1)
+        except Exception:
+            return
+        if arr.size == 0:
+            return
+        if voiced:
+            self._user_chunks.append(arr)
+            self._user_frames += 1
+            self._user_silence = 0
+            if self._user_frames >= self._user_max_frames:
+                self._cut_user_audio()
+        else:
+            self._user_silence += 1
+            if self._user_frames and self._user_silence >= self._user_gap_frames:
+                self._cut_user_audio()
+
+    def _cut_user_audio(self) -> None:
+        """把攒够的一段音频交出去转写（不阻塞主循环）。"""
+        chunks, frames = self._user_chunks, self._user_frames
+        self._user_chunks = []
+        self._user_frames = 0
+        self._user_silence = 0
+        if not chunks or frames < self._user_min_frames:
+            return
+        try:
+            import numpy as np
+            audio = np.concatenate(chunks)
+        except Exception:
+            return
+        try:
+            self.asr.submit(audio, SAMPLE_RATE)
+        except Exception:
+            pass
+
+    def _drain_asr(self) -> None:
+        """取后台转写好的文字，写进记忆。
+
+        在**主线程**里写：记忆文件是追加写的 JSONL，
+        后台线程和主线程同时写会把行写坏。
+        """
+        if self._asr_out is None:
+            return
+        while True:
+            try:
+                text = self._asr_out.get_nowait()
+            except Exception:
+                return
+            text = str(text or "").strip()
+            if not text:
+                continue
+            self.asr_texts += 1
+            # 回声自检：她说话时麦克风会收进她自己的声音，回声闸偶尔漏判，
+            # 转写出来就成了「老大在重复团团的台词」。这种绝不能进记忆
+            # （「复读 -> 写进记忆 -> 再复读」的老闭环）。
+            if self._looks_like_pet_echo(text):
+                self.asr_echo_drops += 1
+                self._diag("转写像是她自己的回声，丢掉：%s" % text[:24])
+                continue
+            if self.memory is not None:
+                try:
+                    self.memory.append("user", text)
+                except Exception:
+                    pass
+            self._diag("听到老大说：%s" % text)
+
+    def _looks_like_pet_echo(self, text: str) -> bool:
+        """这段转写是不是她自己刚说的话（回声）？"""
+        if not text:
+            return False
+        basis: list[str] = []
+        try:
+            cur = (self.assembler.current or "").strip()
+            if cur:
+                basis.append(cur)
+        except Exception:
+            pass
+        try:
+            if self.memory is not None:
+                for rec in self.memory.turns(4):
+                    if str(rec.get("speaker")) == "pet":
+                        t = str(rec.get("text") or "").strip()
+                        if t:
+                            basis.append(t)
+        except Exception:
+            pass
+        if not basis:
+            return False
+        a = "".join(ch for ch in text if ch not in _PROMPT_ECHO_PUNCT)
+        if len(a) < 6:
+            return False
+        for line in basis:
+            b = "".join(ch for ch in line if ch not in _PROMPT_ECHO_PUNCT)
+            if len(longest_common_substring(a, b)) >= 6:
+                return True
+        return False
 
     def _looks_like_prompt_echo(self, text: str) -> str:
         """这句话是不是在照抄提示词（角色卡/事实卡）。返回命中的片段。
@@ -494,12 +754,21 @@ class Dialogue:
                 self._barge_run = 0      # 新的一轮，插话计数从头数
                 self._barge_wait = 0
                 self._turn_id += 1               # 新的一轮，换个标签
+                if self.howl is not None:
+                    self.howl.reset()         # 声学看门狗重新装弹
                 self._turn_audible = False        # 这一轮还没出声
                 self._turn_speaker_audible = False
                 self._turn_voice_frames = 0
                 self._turn_peak_level = 0.0
                 self._turn_frames = []
                 self._turn_text_chars = 0
+                self._turn_text_gap = 0        # 距上次出新字过了几帧（新轮从头数）
+                self._turn_text_frames = 0     # 新的一轮：出字帧数从头数
+                self._turn_frames_count = 0    # 新的一轮：帧计数从头数
+                self._turn_bursts = 0          # 新的一轮：有声段计数从头数
+                self._turn_in_voice = False    # 新的一轮：有声段状态复位
+                self._turn_degenerate = False  # 新的一轮：上一轮的跑飞标记作废
+                self._turn_parrot = False      # 新的一轮：上一轮的「照抄」标记作废
                 self._hold_sentences = []
                 self._hold_text = ""
                 if self.player is not None:
@@ -520,6 +789,11 @@ class Dialogue:
         text = getattr(frame, "text", "") or ""
         if text and allowed:
             self._turn_text_chars += len(text)
+            self._turn_text_gap = 0
+            self._turn_text_frames += 1   # 这一帧出了新字（音频头哑掉的关键信号）
+        else:
+            # 距上次出新字过了多少帧。跑飞判定靠它，不再靠「总字数是不是 0」。
+            self._turn_text_gap += 1
 
         # --- 音频
         pcm = None
@@ -552,12 +826,31 @@ class Dialogue:
                 import numpy as np
                 pcm = np.zeros_like(pcm)
                 level = 0.0
-            # 每帧打上「属于哪一轮」的标签：喇叭播出这一帧时，
-            # 对话主管才知道「这一轮的声音真的出去了」。
+            elif self.howl is not None and self.speaking:
+                # --- 声学嗓叫看门狗（pet/howl.py）-----------------
+                # 只在这一帧**真的要外放**的时候看：被静音掉的那些帧
+                # 到不了口铃，看它们没有意义。
+                raw = getattr(frame, "audio", None)
+                if raw is not None and self.howl.feed(raw):
+                    self.howl_triggers += 1
+                    self._cut_runaway(
+                        "声学嗓叫：输出崩塌成单频纯音",
+                        detail="连续 %d 帧高频窄带" % self.cfg.howl_hold_frames,
+                        tag="howl")
+                    return
             self.player.push(pcm, tag=self._turn_id)
         # 模型侧：这一帧有没有字音（诊断用）
+        # 这一轮处理了多少帧（跑飞判定 + 诊断用）
+        self._turn_frames_count += 1
         if model_level > self.cfg.audible_rms:
             self._turn_voice_frames += 1
+            # 「有声段」计数：连续有声算一段。模型退化时会冒出大量碎片段，
+            # 老大报的「说话颤颤巍巍、有抖动」就是它（见 _recover_session）。
+            if not self._turn_in_voice:
+                self._turn_in_voice = True
+                self._turn_bursts += 1
+        else:
+            self._turn_in_voice = False
         if model_level > self._turn_peak_level:
             self._turn_peak_level = model_level
         try:
@@ -587,7 +880,9 @@ class Dialogue:
             self._turn_speaker_audible = True
         # 每帧把真实音量推给桌宠：嘴型跟着声音走，而不是自顾自地闪
         if allowed and self.speaking:
-            self._emit_speak("frame", level=level)
+            # 顺便把这一帧的字推过去：桌宠靠它挑嘴形
+            _ph = str(getattr(frame, "text", "") or "")
+            self._emit_speak("frame", level=level, phoneme=_ph)
 
         # --- 文本
         # 文字**等声音一起出现**：她开口后有 ~1.5s 是「有字没声」的窗口
@@ -601,13 +896,15 @@ class Dialogue:
             # 照抄提示词（背角色卡）：这一轮从现在起不要了。
             hit = self._looks_like_prompt_echo(self.assembler.current)
             if hit:
-                self._turn_parrot = True
-                self._diag(f"这一轮在照抄提示词（命中「{hit}」），整轮作废")
-                try:
-                    if self.player is not None:
-                        self.player.fade_out(0.12)
-                except Exception:
-                    pass
+                if not self._turn_parrot:
+                    self._turn_parrot = True
+                    self.parrot_turns += 1
+                    self._diag(f"这一轮在照抄提示词（命中「{hit}」），整轮作废")
+                    self._silence_played("照抄提示词的这一轮不外放")
+                    # 同跑飞：切断后不许她自己开新一轮，麦克风也冷静一下。
+                    self._allow_until = 0.0
+                    self._degenerate_until = (time.monotonic()
+                                              + self.cfg.degenerate_cooldown)
                 self._hold_sentences = []
                 self._hold_text = ""
                 return
@@ -623,14 +920,52 @@ class Dialogue:
         elif self.speaking and not allowed:
             self._muted_frames += 1
 
-        # --- 模型跑飞：有声音但一个��都没说。
+        # --- 模型跑飞：有声音，但没有正常说话。
         #     实测 122B 的 IQ2_S 会这样（听起来就是「回啸」：一直响但没有词），
-        #     最多能响满 30 秒硬闸。说满 ~2.7 秒还没有字，直接收掉，
-        #     并把这一段播出去的波形落盘（要靠波形分辨是长音还是重复）。
-        if (self.speaking and self._turn_text_chars == 0
-                and self._turn_voice_frames >= 20):
-            self._dump_played("degenerate")
-            self._end_turn(reason="只有声音没有字（模型跑飞）")
+        #     最多能响满 30 秒硬闸。判据不看「这一轮总共说了几个字」——
+        #     涾一个字旧判据就永远不触发（这是个洞：实测有一轮就是「1 字」，
+        #     一直响到 30 秒硬闸才被收）；看「距上次出新字过了多少帧」。
+        #     触发后做三件事：真的扣掉声音、切断她自己开新一轮的资格、
+        #     给麦克风一段冷静期（见 feed）。
+        if (self.speaking
+                and self._turn_voice_frames >= self.cfg.degenerate_frames
+                and self._turn_text_gap >= self.cfg.degenerate_gap_frames
+                and self._turn_text_chars <= self.cfg.degenerate_chars):
+            self._cut_runaway(
+                "模型跑飞（有声没字）",
+                detail="%d 字、有声帧 %d、距上次出字 %d 帧"
+                       % (self._turn_text_chars, self._turn_voice_frames,
+                          self._turn_text_gap))
+            return
+
+        # --- 模型只吐字不出声：音频头哑了，她在那儿碎碎念。
+        #     实测（2026-12-07，MCP「照说这一句」那条路径）：模型吐了 40 个字，
+        #     却一帧音频都没有（音频头输出 rms=2e-05），整整 39 帧全是文字。
+        #     老判据要求「有声帧 >= 20」，这种形态一条都不算 -> 永远不触发。
+        #     判据必须是「帧帧都在出字」，不是「这一轮过了多少帧」。
+        #     「嗯」「老二」「我说老大」这种**正常停顿**同样是一帧声音都没有，
+        #     但它们只出 1~4 帧字、后面全是静音帧（第 25 帧就会以「静音 25 帧」
+        #     正常收尾）。早先按「总帧数 >= 24」判，结果每次都把这些正常停顿
+        #     砍掉并重建会话——真机日志里「跑飞 4->6 / 重建 4->6」就是这么转起来的
+        #     （每次重建烧 2 秒，桌宠卡顿就是它）。
+        if (not self._textonly_disabled
+                and self.speaking
+                and self._turn_text_chars >= self.cfg.degenerate_min_chars
+                and self._turn_voice_frames == 0
+                and self._turn_text_frames >= self.cfg.degenerate_text_frames):
+            self._textonly_streak += 1
+            # 保险：连续两轮都是这个形态就永久降级，
+            # 免得「砍一轮 -> 重建 -> 又踩同一个坑」无限循环。
+            if self._textonly_streak >= 2:
+                self._textonly_disabled = True
+                self._diag("连续两轮「只吐字不出声」，不再按跑飞处理"
+                           "（避免砍一轮重建一轮的死循环）")
+                self._end_turn(reason="只吐字不出声（已降级）")
+                return
+            self._cut_runaway(
+                "模型只吐字不出声",
+                detail="%d 字、%d 帧都在出字、有声帧 0"
+                       % (self._turn_text_chars, self._turn_text_frames))
             return
 
         # --- 轮次结束：连续静音足够久（语音 token 层面，不是文字层面）
@@ -643,7 +978,10 @@ class Dialogue:
                 self._end_turn(reason=f"静音 {self._silence_run} 帧")
             elif (self.cfg.max_turn_seconds > 0 and self._turn_started
                   and now - self._turn_started > self.cfg.max_turn_seconds):
+                # 说满 30 秒 = 模型碎碎念停不下来，这个会话已经废了
+                self._pending_recovery = True
                 self._end_turn(reason=f"说满 {now - self._turn_started:.0f}s")
+                self._recover_session("说满 30s")
 
         if pace:
             self._pace()
@@ -713,14 +1051,82 @@ class Dialogue:
             self._emit_sentence(s)
         self._hold_sentences = []
 
+    def _silence_played(self, why: str) -> None:
+        """把已经排进播放队列的声音掐掉。
+
+        跑飞/照抄的轮次必须**真的不出声**：光把文字丢掉没用，
+        声音已经排进 0.8 秒的抖动缓冲了，还会照播；麦克风再收回去，
+        VAD 判成「老大在说话」，新一轮又跑飞——闭环就是这么转起来的。
+        """
+        if self.player is None:
+            return
+        try:
+            self.player.fade_out(0.12)
+            self.player.clear()
+        except Exception:
+            pass
+
+    def _cut_runaway(self, why: str, *, detail: str = "", tag: str = "degenerate") -> None:
+        """把跑飞/嗓叫的这一轮彻底扣掉。
+
+        四件事，缺一不可（就会转回得吊叫）：
+          1. 真的扣掉声音（fade_out + clear：0.8 秒抖动缓冲里的也要清）
+          2. 这一轮的字不算数（不写记忆、不上气泡）
+          3. 不许她自己开新一轮（_allow_until 归零）
+          4. 麦克风冷静期（刚外放的垃圾还在房间里回荡，别喂回模型）
+        """
+        self._dump_played(tag)
+        self._silence_played(why)
+        self._turn_degenerate = True
+        self.degenerate_turns += 1
+        self._allow_until = 0.0
+        self._degenerate_until = (time.monotonic()
+                                  + self.cfg.degenerate_cooldown)
+        extra = ("（%s）" % detail) if detail else ""
+        self._diag(f"{why}{extra}，整轮作废")
+        # 塌方之后同一个会话已经废了：模型会一直吐碎块（老大报的「颤颤巍巍、
+        # 有抖动」）。换一个新会话，她立刻恢复正常。
+        # 先立标记：_end_turn 末尾的定时软重建要让位，别重建两次。
+        self._pending_recovery = True
+        self._end_turn(reason=why)
+        self._recover_session(why)
+
+    def _recover_session(self, why: str) -> None:
+        """塌方之后重建会话。
+
+        实测（2026-12-07 13:58 录音）：9.6kHz 纯音塌方被切断之后，同一个会话里
+        她接下来的话被切成 0.1~0.27 秒的碎块——文字照吐，音频头只敢出一小段
+        一小段，中间是静音帧（老大报的就是「说话不连贯、颤颤巍巍、有抖动」）。
+        换一个新会话，她立刻恢复正常说话。
+
+        所以「切断跑飞」必须配一句「换新会话」，光掐声没用。
+        """
+        if not self._session_ready:
+            return
+        self._pending_recovery = False
+        now = time.monotonic()
+        if (now - self._last_recovery) < 5.0:
+            return                      # 刚刚已经恢复过，别连着重建
+        self._last_recovery = now
+        try:
+            frame = self._rebuild(self._chat_prompt(), speak_first=False,
+                                  echo_basis=self._card_basis())
+            if frame is not None:
+                self._handle(frame)   # 新会话的第一帧也要过一遍门控
+            self.recovery_rebuilds += 1
+            self._diag("已重建会话（塌方恢复）")
+        except Exception as exc:
+            self._diag(f"塌方后重建会话失败：{exc}")
+
     def _dump_played(self, tag: str) -> None:
         """把这一轮真正播出去的波形落盘（分析「回啸」用）。"""
         if self.player is None:
             return
         try:
+            self._dump_seq += 1
             folder = ROOT / "models" / ".haru_llama" / "playback"
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / ("play_%s_%04d.wav" % (tag, self._turns))
+            path = folder / ("play_%s_%04d.wav" % (tag, self._dump_seq))
             if getattr(self.player, "dump_recent", None) is not None:
                 if self.player.dump_recent(str(path)):
                     self._diag(f"已落盘播放波形 {path.name}")
@@ -737,9 +1143,10 @@ class Dialogue:
         帧结构一落盘，这三种一眼就能分清。
         """
         try:
+            self._dump_seq += 1
             folder = ROOT / "models" / ".haru_llama" / "playback"
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / ("frames_%s_%04d.txt" % (tag, self._turns))
+            path = folder / ("frames_%s_%04d.txt" % (tag, self._dump_seq))
             lines = ["# idx token text rms"]
             for i, (tok, txt, rms) in enumerate(self._turn_frames):
                 lines.append("%3d  %-8s  %-14s  %.5f" % (i, tok, txt or "-", rms))
@@ -773,6 +1180,9 @@ class Dialogue:
                        f"检查是不是静音了：{why}")
 
     def _end_turn(self, reason: str = "") -> None:
+        # 每轮都落一份帧结构：下次再遇到「说话碎块」，直接看这一轮的
+        # (token, 字, 电平) 序列就能分清是模型在吐碎块，还是播放链路在切。
+        self._dump_frames("turn")
         tail = self.assembler.finish()
         if tail:
             self._hold_sentences.append(tail)
@@ -780,11 +1190,20 @@ class Dialogue:
         if self._turn_parrot:
             self._drop_held("这一轮在照抄提示词")
             full = ""
+        elif self._turn_degenerate:
+            self._hold_sentences = []
+            self._hold_text = ""
+            full = ""
         elif self._turn_audible:
             self._flush_held()
             self._emit_text(full)
         else:
             self._drop_held("这一轮没有出声")
+        # 这一轮真出声了 -> 会话是好的，撤销「只吐字不出声」的降级状态。
+        # （被砍的那一轮 _turn_audible 是 False，所以计数不会被误清。）
+        if self._turn_audible:
+            self._textonly_streak = 0
+            self._textonly_disabled = False
         if full and self.memory is not None:
             try:
                 self.memory.append("pet", full)
@@ -799,6 +1218,8 @@ class Dialogue:
         self._set_phase(TurnPhase.IDLE)
         self._diag(f"一轮说完（{reason or '结束'}）：{len(self.assembler.current)} 字")
         self._maybe_soft_rebuild()
+        self._after_turn()
+        self._check_voice_drift()
 
     def _interrupt(self, rms: float = 0.0, pcm: Any = None, t: float | None = None) -> None:
         """用户插话：把正在播的声音**淡出**掉，这一轮作废。
@@ -813,6 +1234,9 @@ class Dialogue:
         self.interrupts += 1
         if self._turn_parrot:
             self._drop_held("这一轮在照抄提示词")
+        elif self._turn_degenerate:
+            self._hold_sentences = []
+            self._hold_text = ""
         elif self._turn_audible:
             self._flush_held()          # 说过的字留在气泡里
         else:
@@ -866,8 +1290,70 @@ class Dialogue:
         except Exception:
             pass
 
+    # ------------------------------------------------- 音色漂移看门狗
+    # ------------------------------------------------- 音色漂移看门狗
+    def _setup_voice_guard(self) -> None:
+        """量一下参考音的基频，作为「她的声音该是什么样」的基准。
+
+        判据：输出基频掉到参考音的 70% 以下 = 滑向男声了。
+        女声参考音（中位约 279Hz）的话阈值落在 195Hz 附近，
+        正常说话不会掉到那儿去。
+        """
+        try:
+            path = self.voice_path or getattr(self.backend, "reference_path", "") or ""
+            if not path or not Path(path).is_file():
+                return
+            ref = reference_f0(path)
+            if ref <= 0:
+                return
+            self.voice_guard = VoiceGuard(ref_f0=ref)
+            self._diag("参考音基频 %.0f Hz（%s），音色看门狗已开（阈值 %.0f Hz）"
+                      % (ref, describe_f0(ref), self.voice_guard.threshold))
+        except Exception as exc:
+            self._diag("音色看门狗没开起来：%s" % exc)
+
+    def _check_voice_drift(self) -> None:
+        """她的声音有没有滑向老大（男声）？滑了就重建会话拉回来。
+
+        软重建是每 12 轮一次，被动得很；这里主动查：
+        每轮结束后量一下刚播出去的音频的基频，跟参考音比。
+        """
+        guard = self.voice_guard
+        if guard is None or self.player is None:
+            return
+        now = time.monotonic()
+        if now < self._voice_cooldown_until:
+            return
+        if now - self._voice_checked_at < 4.0:
+            return
+        self._voice_checked_at = now
+        try:
+            audio, _t0 = self.player.recent_output(now - 6.0, now)
+        except Exception:
+            return
+        if audio is None:
+            return
+        try:
+            rate = int(getattr(self.player, "out_rate", SAMPLE_RATE) or SAMPLE_RATE)
+        except Exception:
+            rate = SAMPLE_RATE
+        res = guard.check(audio, sample_rate=rate)
+        if not res.get("drift"):
+            return
+        self.voice_drifts += 1
+        self._diag("音色漂了：刚播出去的中位基频 %.0f Hz（参考 %.0f Hz），重建会话拉回来"
+                   % (res["f0"], res["ref"]))
+        try:
+            self._rebuild(self._chat_prompt(), speak_first=False,
+                          echo_basis=self._card_basis())
+            self._voice_cooldown_until = time.monotonic() + 30.0
+        except Exception as exc:
+            self._diag("音色拉回失败：%s" % exc)
+
     def _maybe_soft_rebuild(self) -> None:
         """轮数够多或空闲太久 -> 软重建，把记忆灌回活会话。"""
+        if self._pending_recovery:
+            return                      # 这一轮正在做塌方恢复，让位给它
         now = time.monotonic()
         due = (self._turns >= self.cfg.soft_rebuild_turns
                or (now - self._last_rebuild) > self.cfg.idle_rebuild_seconds)
@@ -966,9 +1452,19 @@ class Dialogue:
             return False
         return voice_path == self.voice_path
 
+    def set_persona_memory(self, changed: bool = True) -> bool:
+        """线程安全地排队一次「重建会话，把新的长期记忆灌进去」。
+
+        只排队，不在这里重建 —— 重建必须回主线程（见 apply_pending）。
+        """
+        with self._lock:
+            self._pending_memory = bool(changed)
+        return True
+
     def has_pending(self) -> bool:
         with self._lock:
-            return bool(self._pending_persona or self._pending_voice)
+            return bool(self._pending_persona or self._pending_voice
+                       or self._pending_memory)
 
     def apply_pending(self) -> bool:
         """主线程调用：执行排队的换角色。
@@ -980,9 +1476,11 @@ class Dialogue:
         with self._lock:
             persona = self._pending_persona
             voice = self._pending_voice
+            memory = self._pending_memory
             self._pending_persona = None
             self._pending_voice = None
-        if not persona and not voice:
+            self._pending_memory = False
+        if not persona and not voice and not memory:
             return False
         if persona:
             self.cfg.persona = persona
@@ -1021,6 +1519,11 @@ class Dialogue:
             "interrupts": self.interrupts,
             "turn_audible": self._turn_audible,
             "silent_turns": self.silent_turns,
+            "degenerate_turns": self.degenerate_turns,
+            "howl_triggers": self.howl_triggers,
+            "parrot_turns": self.parrot_turns,
+            "recovery_rebuilds": self.recovery_rebuilds,
+            "voice_drifts": self.voice_drifts,
             "infer_ms": round(self.infer_ms, 1),
             "infer_avg": round(self.infer_avg, 1),
             "infer_max": round(self.infer_max, 1),
@@ -1045,13 +1548,24 @@ class Dialogue:
             except Exception:
                 pass
 
-    def _emit_speak(self, what: str, level: float = 0.0) -> None:
+    def _emit_speak(self, what: str, level: float = 0.0,
+                    phoneme: str = "") -> None:
+        """把说话状态推给桌宠（驱动嘴型）。
+
+        phoneme 是这一帧产出的字：桌宠靠它挑嘴形（圆唇字嘴窄、开口字嘴宽），
+        光看音量分不出嘴型对不对。
+        """
         if self.on_speak:
             try:
-                self.on_speak(what, level)
+                self.on_speak(what, level, phoneme)
             except TypeError:
-                try:                       # 兼容只收一个参数的旧回调
-                    self.on_speak(what)
+                try:                       # 兼容只收两个参数的旧回调
+                    self.on_speak(what, level)
+                except TypeError:
+                    try:                   # 兼容只收一个参数的旧回调
+                        self.on_speak(what)
+                    except Exception:
+                        pass
                 except Exception:
                     pass
             except Exception:

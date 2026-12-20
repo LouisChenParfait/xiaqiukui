@@ -55,16 +55,33 @@ class MCPClient:
         self._id = 0
         self._pending: dict[int, Future] = {}
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
         self._reader_thread: threading.Thread | None = None
         self._closed = False
-        self._start()
+        # 子进程**不在构造时起**（懒启动）：构造就 spawn 的话，军师那个 1B
+        # 模型会跟主模型同时加载、同时 JIT 编译同一个 qwen3_5 gated-delta
+        # 算子 —— 两个进程抢同一个 Triton 缓存目录，主进程第一次真实推理
+        # 就 access violation（2026-12-20 真机崩溃栈）。
+        # 等真要调工具时再起，那时主模型早就热身完、算子也编译好了。
 
     # -- 生命周期 ---------------------------------------------------------
+    def _ensure_started(self) -> None:
+        """确保子进程起来了（懒启动；多线程下只起一个）。"""
+        with self._start_lock:
+            if self._proc is None:
+                self._start()
+
     def _start(self) -> None:
+        if self._proc is not None:
+            return
         self._proc = subprocess.Popen(
             self.command,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             cwd=self.cwd, text=True, bufsize=1,  # bufsize=1 -> line buffered
+            # 强制 UTF-8：Windows 上 text=True 默认按 GBK 解码，
+            # 任何返回中文的 MCP server（tools/list 的中文描述、本地模型的中文台词）
+            # 都会在解码时炸 UnicodeDecodeError。encoding/errors 必须显式指定。
+            encoding="utf-8", errors="replace",
         )
         self._reader_thread = threading.Thread(target=self._reader, daemon=True, name="mcp-reader")
         self._reader_thread.start()
@@ -99,6 +116,7 @@ class MCPClient:
         return mid
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self._ensure_started()
         mid = self._send(method, params)
         fut = self._pending.get(mid)
         if fut is None:  # pragma: no cover - 内部状态异常

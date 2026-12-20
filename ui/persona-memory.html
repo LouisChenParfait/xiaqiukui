@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>她要一直记住的事</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:#f6f3ee; color:#33302c;
+         font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#8a8177; font-size:13px; margin-bottom:20px; line-height:1.8; }
+  .card { background:#fff; border-radius:14px; padding:16px; margin-bottom:16px;
+         box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  h2 { font-size:14px; margin:0 0 10px; color:#6b6259; letter-spacing:1px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .item { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  .item input { flex:1; min-width:0; border:2px solid #eee7dd; border-radius:12px;
+                padding:10px 12px; font-size:14px; background:#fffdfa; color:#33302c;
+                font-family:inherit; transition:.15s; }
+  .item input:focus { outline:none; border-color:#e08b6a; }
+  /* 超出上限的条目：只存着、不进提示词 —— 灰掉并标出来，别让老大白写 */
+  .item.off input { opacity:.45; background:#f3efe9; }
+  .item .tag { flex:0 0 auto; font-size:12px; color:#b3a99d; white-space:nowrap; }
+  .icon { flex:0 0 auto; width:32px; height:32px; border:0; border-radius:10px;
+          background:#efe8df; color:#6b6259; font-size:15px; cursor:pointer;
+          padding:0; line-height:1; }
+  .icon:hover { background:#e6dccf; }
+  .icon.del:hover { background:#f6ddd3; color:#c0553f; }
+  .hint { color:#9a9188; font-size:13px; line-height:1.8; padding:4px 2px; }
+  button { border:0; border-radius:10px; padding:10px 18px; font-size:14px;
+           cursor:pointer; background:#e08b6a; color:#fff; font-weight:600;
+           font-family:inherit; }
+  button.ghost { background:#efe8df; color:#6b6259; font-weight:400; }
+  button.ghost:hover { background:#e6dccf; }
+  button:disabled { opacity:.6; cursor:default; }
+  .sug { border:2px solid #eee7dd; border-radius:12px; padding:8px 12px;
+         background:#fffdfa; font-size:13px; color:#6b6259; cursor:pointer;
+         font-family:inherit; transition:.15s; }
+  .sug:hover { border-color:#e08b6a; color:#e08b6a; }
+  .bar { display:flex; gap:12px; align-items:center; }
+  #msg { font-size:13px; color:#6b6259; opacity:0; transition:opacity .45s; }
+  #msg.show { opacity:1; }
+  #msg.err { color:#c0553f; }
+</style>
+</head>
+<body>
+<h1>她要一直记住的事</h1>
+<div class="sub">写关于老大本人的事，或者写你希望她一直保持的性格。保存后立刻生效，她每一轮说话都会记得。<br>写太多她反而会记混 —— 只有最前面几条会写进她的提示词，超出的条目页面会标出来（照样存着，不丢）。</div>
+
+<div class="card">
+  <h2>记忆条目</h2>
+  <div id="list"></div>
+  <div id="hint" class="hint">还没有条目。点「＋ 加一条」，写下第一件她该记住的事。</div>
+  <div id="count" class="hint"></div>
+  <div class="row" style="margin-top:12px">
+    <button id="add">＋ 加一条</button>
+    <button class="ghost" id="clear">全部清空</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>添加建议</h2>
+  <div class="row" id="sugs"></div>
+  <div class="hint" style="margin-top:10px">点一下把句子填进上面的输入框，再改成你想写的。</div>
+</div>
+
+<div class="card bar">
+  <button id="save">保存</button>
+  <span id="msg"></span>
+</div>
+
+<script>
+var SUGS = [
+  "老大是做配音的",
+  "老大喜欢简短直接的回答",
+  "她说话带点俏皮，但别太闹",
+  "不要主动提起工作上的烦心事"
+];
+var items = [];      // 当前编辑中的条目
+var dirty = false;   // 有没有未保存的改动
+var msgTimer = null;
+var maxItems = 12;   // 最多多少条会写进提示词（后端给的，别写死）
+
+function el(id){ return document.getElementById(id); }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+
+// send_error 返回的是 HTML 错误页，从里面把原因抠出来给人看
+function errText(status, text){
+  var m = /Message:\s*([^<]+)/.exec(text || "");
+  if(m) return m[1].replace(/\.\s*$/, "");
+  return "HTTP " + status;
+}
+
+function say(text, isErr){
+  var m = el("msg");
+  m.textContent = text;
+  m.className = isErr ? "show err" : "show";
+  if(msgTimer) clearTimeout(msgTimer);
+  if(!isErr) msgTimer = setTimeout(function(){ m.className = ""; }, 2000);
+}
+
+// 改结构之前先把输入框里的字收回 items，免得打字后排序/删除把内容搞乱
+function sync(){
+  var inputs = el("list").querySelectorAll("input");
+  items = [];
+  for(var i=0;i<inputs.length;i++) items.push(inputs[i].value);
+}
+
+function render(){
+  el("list").innerHTML = items.map(function(t, i){
+    var off = i >= maxItems;
+    return '<div class="item' + (off ? ' off' : '') + '" data-i="' + i + '">' +
+             '<input type="text" value="' + esc(t) + '" placeholder="比如：老大是做配音的">' +
+             (off ? '<span class="tag">不会生效</span>' : '') +
+             '<button class="icon" data-act="up" title="上移">\u2191</button>' +
+             '<button class="icon" data-act="down" title="下移">\u2193</button>' +
+             '<button class="icon del" data-act="del" title="删除">\u00d7</button>' +
+           '</div>';
+  }).join("");
+  el("hint").style.display = items.length ? "none" : "block";
+  updateCount();
+}
+
+// 告诉她「几条会生效、几条只是存着」——不然填多了都不知道前几条被挤掉了
+function updateCount(){
+  var c = el("count");
+  if(!c) return;
+  if(!items.length){ c.textContent = ""; return; }
+  var on = Math.min(items.length, maxItems);
+  var txt = "当前 " + items.length + " 条，其中前 " + on + " 条会写进她的提示词（每一轮都带着）";
+  if(items.length > maxItems){
+    txt += "。第 " + (maxItems + 1) + " 条起只存着、不生效 —— 把要紧的往前提，或者删掉多余的。";
+  }
+  c.textContent = txt;
+}
+
+function addItem(text){
+  sync();
+  items.push(text || "");
+  dirty = true;
+  render();
+  var inputs = el("list").querySelectorAll("input");
+  if(inputs.length) inputs[inputs.length-1].focus();
+}
+
+function insertSuggestion(text){
+  sync();
+  var inputs = el("list").querySelectorAll("input");
+  for(var i=0;i<inputs.length;i++){
+    if(!inputs[i].value.trim()){
+      inputs[i].value = text;
+      dirty = true;
+      inputs[i].focus();
+      inputs[i].select();
+      return;
+    }
+  }
+  items.push(text);
+  dirty = true;
+  render();
+  var after = el("list").querySelectorAll("input");
+  if(after.length) after[after.length-1].focus();
+}
+
+// 保存成功后再让后端立刻重建会话；它失败不阻塞保存，错误直接忽略
+function apply(){
+  return fetch("/persona-memory/apply", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body:"{}"})
+    .then(function(r){ return r.text(); })
+    .catch(function(){ return ""; });
+}
+
+function save(){
+  sync();
+  var payload = {items: items.map(function(t){ return String(t); })};
+  el("save").disabled = true;
+  fetch("/persona-memory", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify(payload)})
+    .then(function(r){ return r.text().then(function(t){ return {ok:r.ok, status:r.status, text:t}; }); })
+    .then(function(res){
+      if(!res.ok) throw new Error(errText(res.status, res.text));
+      var o = null;
+      try { o = JSON.parse(res.text); } catch(e){}
+      if(o && o.items){ items = o.items.map(String); render(); }
+      dirty = false;
+      say("已保存，她记住啦", false);
+      return apply();
+    })
+    .catch(function(e){ say("保存失败：" + (e && e.message ? e.message : e), true); })
+    .then(function(){ el("save").disabled = false; });
+}
+
+function load(){
+  fetch("/persona-memory")
+    .then(function(r){ return r.text().then(function(t){ return {ok:r.ok, status:r.status, text:t}; }); })
+    .then(function(res){
+      if(!res.ok) throw new Error(errText(res.status, res.text));
+      var o = JSON.parse(res.text);
+      items = (o.items || []).map(String);
+      if(o.max_items) maxItems = parseInt(o.max_items, 10) || maxItems;
+      dirty = false;
+      render();
+    })
+    .catch(function(e){ say("读取失败：" + (e && e.message ? e.message : e), true); });
+}
+
+el("list").addEventListener("input", function(e){
+  if(e.target && e.target.tagName === "INPUT") dirty = true;
+});
+
+el("list").addEventListener("click", function(e){
+  var btn = e.target;
+  if(!btn || !btn.getAttribute) return;
+  var act = btn.getAttribute("data-act");
+  if(!act) return;
+  sync();
+  var row = btn.parentNode;
+  var i = parseInt(row.getAttribute("data-i"), 10);
+  if(act === "del"){
+    items.splice(i, 1);
+  } else if(act === "up" && i > 0){
+    var t = items[i-1]; items[i-1] = items[i]; items[i] = t;
+  } else if(act === "down" && i < items.length - 1){
+    var t2 = items[i+1]; items[i+1] = items[i]; items[i] = t2;
+  } else {
+    return;
+  }
+  dirty = true;
+  render();
+});
+
+el("add").onclick = function(){ addItem(""); };
+
+el("clear").onclick = function(){
+  if(!items.length) return;
+  if(!confirm("确定要清空全部记忆条目吗？清空之后她就什么都不记得了。")) return;
+  items = [];
+  dirty = true;
+  render();
+  save();
+};
+
+el("save").onclick = function(){ save(); };
+
+el("sugs").innerHTML = SUGS.map(function(s){
+  return '<button class="sug" type="button">' + esc(s) + '</button>';
+}).join("");
+
+el("sugs").addEventListener("click", function(e){
+  var t = e.target ? e.target.textContent : "";
+  if(SUGS.indexOf(t) >= 0) insertSuggestion(t);
+});
+
+window.addEventListener("beforeunload", function(e){
+  if(!dirty) return undefined;
+  e.preventDefault();
+  e.returnValue = "";
+  return "";
+});
+
+load();
+</script>
+</body>
+</html>

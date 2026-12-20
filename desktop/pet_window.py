@@ -30,6 +30,7 @@ import ctypes
 import json
 import math
 import os
+import random
 import sys
 import threading
 import time
@@ -50,16 +51,23 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT))          # 用得到 pet.characters（角色清单）
-from tray import (CMD_CHARACTER_BASE, CMD_OPEN_SELECTOR, CMD_PERSONA_BASE,  # noqa: E402
-                  CMD_QUIT, CMD_QUIT_RELEASE, CMD_TOGGLE_AUTOSTART,
-                  CMD_TOGGLE_CLICKTHROUGH,
+from tray import (CMD_CHARACTER_BASE, CMD_OPEN_MEMORY, CMD_OPEN_SELECTOR,  # noqa: E402
+                  CMD_PERSONA_BASE, CMD_QUIT, CMD_QUIT_RELEASE,
+                  CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_CLICKTHROUGH,
                   CMD_TOGGLE_MUTE, CMD_TOGGLE_RENDERER, CMD_TOGGLE_VISIBLE,
                   CMD_VOICE_BASE, TrayIcon,
-                  autostart_enabled, load_config, save_config, set_autostart,
-                  show_popup_menu)
+                  autostart_enabled, cancel_foreign_menus, load_config,
+                  save_config, set_autostart, show_popup_menu)
 LAYERS = ROOT / "ui" / "assets" / "boy" / "layers"
 SPRITES = ROOT / "ui" / "assets" / "pixelkid"     # 16 位像素萌娃精灵表
 STAGE_W, STAGE_H = 340, 450
+# 右键后延后多久才弹桌宠的菜单。
+# 桌宠窗口是鼠标穿透的，右键会**漏给下层窗口**，那边也会弹一个右键菜单；
+# 桌宠的菜单是后弹的，会被压在下面盖住（老大报的现象）。
+# 所以先等它弹出来、把它关掉，最后再弹桌宠自己的。
+MENU_DELAY = 0.12
+# 被戳一下的冷却：连着点别刷屏
+POKE_COOLDOWN = 1.2
 ART_X, ART_Y, ART_W, ART_H = 20, 28, 300, 422
 S = ART_W / 1091.0
 FPS = 25          # 有互动 / 说话时的帧率
@@ -72,6 +80,7 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TRANSPARENT = 0x00000020
+WS_EX_TOPMOST = 0x00000008
 SW_SHOWNOACTIVATE = 4
 HWND_TOPMOST = -1
 SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x0002, 0x0001, 0x0010
@@ -211,12 +220,18 @@ class State:
         self.sprite_id = ""        # 期望的形象（后端 /character 推过来的）
         self.rbtn_down = False     # 右键按下状态（边沿检测）
         self.menu_at = None        # 要弹菜单的位置
+        self.menu_show_at = 0.0    # 延后到这一刻才弹（先把下层窗口的菜单关掉）
+        self.menu_pos = (0, 0)     # 菜单要弹在哪
         self.gaze = (0.0, 0.0)
         self.dragging = False
         self.drag_offset = (0, 0)
         self.win_pos = [0, 0]
         self.pet_monitor = None       # 她现在待在哪块屏（跨屏跟随用）
         self.lbtn_down = False   # 左键边沿检测，纯轮询用
+        self.poke = False        # 左键戳了她一下（主循环挑反应去演）
+        self.poke_at = 0.0       # 上一次戳的时间（冷却）
+        self.poke_last = ""      # 上一次演的反应（别连着来同一种）
+        self.poke_until = 0.0    # 反应还在演（这段保持满帧）
         self.visible = True      # 托盘菜单可以临时把它藏起来
         self.click_through = True
         self.muted = False
@@ -225,6 +240,7 @@ class State:
         self.tray = None
         self.on_menu = None      # 托盘菜单命令回调
         self.release_backend = False   # 退出时顺手把后端模型内存也放掉
+        self.open_memory = False      # 打开人设长期记忆页（菜单线程置位，主循环执行）
 
 
 # ---------------------------------------------------------------- 输入轮询（零钩子）
@@ -279,10 +295,10 @@ def poll_input(st: State, key_state=None, cursor=None) -> None:
                 st.dragging = True
                 st.drag_offset = (mx - x, my - y)
             else:
-                st.pet_until = now + 1.4
-                st.shake_until = now + 0.5
-                st.bubble_text = "嘿嘿，别戳我啦~"
-                st.bubble_until = now + 2.2
+                # 戳她一下：随机反应（害羞 / 假装生气 / 闪躲 …）。
+                # 这里只置标志 —— 具体演什么交给主循环：
+                # 3D 模式要把表情/动作交给页面去演，而 poll_input 拿不到渲染器。
+                st.poke = True
     elif not lbtn and st.lbtn_down:
         st.lbtn_down = False
         st.dragging = False
@@ -403,7 +419,11 @@ class LayeredWindow:
             raise ctypes.WinError(ctypes.get_last_error())
         # WS_EX_TRANSPARENT 保持：窗口不抢鼠标消息，点击会穿透到桌面。
         # 交互全靠上面的纯轮询，不需要窗口收消息，也就不会影响指针手感。
-        ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
+        # WS_EX_TOPMOST 必须在**建窗时**就带上：只靠后面那次
+        # SetWindowPos(HWND_TOPMOST) 会被系统悄悄回退（实测 ex-style 里的
+        # WS_EX_TOPMOST 位会消失），于是她被全屏浏览器压住，用户根本看不见。
+        ex = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+              | WS_EX_TRANSPARENT | WS_EX_TOPMOST)
         self.hwnd = user32.CreateWindowExW(
             ex, "HaruDesktopPet", "小团团", WS_POPUP,
             self.x, self.y, STAGE_W, STAGE_H, None, None, self._hinst, None)
@@ -458,6 +478,23 @@ class LayeredWindow:
         else:
             style &= ~WS_EX_TRANSPARENT
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style)
+
+    def ensure_topmost(self) -> bool:
+        """保顶：掉出置顶层就拉回来。返回 True 表示这次补救过。
+
+        为什么需要：置顶不是一劳永逸的。别的全屏程序抢焦点、系统重置
+        z 序之后，她会被压到下面（实测 ex-style 里 WS_EX_TOPMOST 位没了），
+        用户看到的就是「桌宠没影了」。所以每隔一会儿查一次，掉了就补。
+        """
+        style = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        if style & WS_EX_TOPMOST:
+            return False
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE,
+                                 style | WS_EX_TOPMOST)
+        user32.SetWindowPos(self.hwnd, wintypes.HWND(HWND_TOPMOST),
+                            0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        return True
 
     def set_visible(self, visible: bool) -> None:
         user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE if visible else SW_HIDE)
@@ -835,6 +872,50 @@ class LayeredPetRenderer:
         return self.impl.render(now, st)
 
 
+# ---------------------------------------------------------------- 3D 桌宠
+def _deskpet3d_url(port: int) -> str:
+    """3D 桌宠页面的地址。
+
+    后端在跑 -> 同源加载（http://127.0.0.1:port/deskpet3d/deskpet3d.html）：
+    页面里的 EventSource 连 /events 和 /speak 就是同源，不会被 CORS 拦，
+    台词和嘴型都能实时收到。
+
+    后端没跑 -> 退回本地文件（file://）：3D 形象照常动（自带动画、键鼠互动），
+    只是收不到台词和嘴型事件。桥接层里 EventSource 断了会自己重连，
+    所以后端后来起来也能接上。
+    """
+    _q = "transparent=1&ui=0&nogreet=1&port=%d" % int(port)
+    _local = ROOT / "ui" / "deskpet3d" / "deskpet3d.html"
+    if not _local.is_file():
+        return ""
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open("http://127.0.0.1:%d/status" % int(port), timeout=2).close()
+        return "http://127.0.0.1:%d/deskpet3d/deskpet3d.html?%s" % (int(port), _q)
+    except Exception:
+        pass
+    return _local.as_uri() + "?" + _q
+
+
+def _deskpet3d_http_url(port: int) -> str:
+    # 3D 页面的 http:// 地址（后端起来之后用它把 file:// 切回来）。
+    _q = "transparent=1&ui=0&nogreet=1&port=%d" % int(port)
+    _local = ROOT / "ui" / "deskpet3d" / "deskpet3d.html"
+    if not _local.is_file():
+        return ""
+    return "http://127.0.0.1:%d/deskpet3d/deskpet3d.html?%s" % (int(port), _q)
+
+
+def _backend_alive(port: int) -> bool:
+    # 后端在不在？探一下 /status。
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open("http://127.0.0.1:%d/status" % int(port), timeout=1.5).close()
+        return True
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- SSE 客户端
 def _sse_listener(url: str, st: State, on_data, stop: threading.Event):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -894,6 +975,134 @@ def on_event(obj, st: State):
         st.agent_state_at = time.time()
 
 
+# ---------------------------------------------------------------- 眼神追鼠标
+def _gaze_vector(st) -> tuple | None:
+    # 全屏鼠标位置 -> 角色朝向（-1~1，x 右正 y 上正）。
+    #
+    # 页面里的 pointermove 只能看见 260x360 窗口内的鼠标，老大在屏幕别处
+    # 动鼠标她根本不知道。桌面壳拿的是**全局**鼠标坐标（鼠标穿透照样拿得到），
+    # 这里直接换算成她该看的方向。
+    #
+    # 满舵距离：水平 260px、垂直 180px。太远就限幅（她最多斜着眼看），
+    # 太近也不会把眼珠甩到太阳穴上。
+    if not st.mouse:
+        return None
+    mx, my = st.mouse
+    x, y = st.win_pos
+    # 脸大致在窗口中上部（头顶留给气泡了）
+    cx = x + STAGE_W / 2.0
+    cy = y + STAGE_H * 0.42
+    dx = float(mx) - cx
+    dy = float(my) - cy
+    gx = max(-1.0, min(1.0, dx / 260.0))
+    gy = max(-1.0, min(1.0, -dy / 180.0))   # 屏幕 y 往下，视线 y 往上
+    return (gx, gy)
+
+
+# ---------------------------------------------------------------- 被戳一下：随机反应
+#
+# 老大要的是「点她一下，她随机给个反馈」：害羞 / 假装生气 / 闪躲 …。
+#
+# 反应表放在桌面壳（唯一数据源）。3D 模式把这份 spec 交给页面里的
+# window.__haruBridge.poke() 去演（表情 + 动作 + 台词），
+# 2D 渲染器用同一张表填气泡 + 摇头 + 心心（那三个字段本来就只对 2D 生效）。
+#
+# params 是页面里的 8 个 PAD 参数（固定键集，给全省得页面那边猜）。
+# action 是页面里的 playAction 动作名（nod / shake / wave / dodge …）。
+# micro 是小表情（browRaise / squint / tongue / wink）。
+def _pad(**kw) -> dict:
+    """补齐 8 个 PAD 参数（页面 emotion.js 的固定键集）。"""
+    base = {"pleasure": 0.0, "excitement": 0.0, "playfulness": 0.0,
+            "sleepiness": 0.0, "focus": 0.0, "surprise": 0.0,
+            "shyness": 0.0, "anger": 0.0}
+    base.update(kw)
+    return base
+
+
+POKE_REACTIONS = [
+    {"id": "shy", "emotion": "shy", "intensity": 0.85, "micro": "browRaise",
+     "action": None,
+     "params": _pad(shyness=0.55, pleasure=0.15, excitement=-0.05, surprise=0.10),
+     "line": "别、别老盯着我看啦……"},
+    {"id": "angry", "emotion": "angry", "intensity": 0.80, "micro": "squint",
+     "action": "shake",
+     "params": _pad(anger=0.50, pleasure=-0.15, focus=0.20, excitement=0.10),
+     "line": "哼！再戳我我就生气啦"},
+    {"id": "dodge", "emotion": "playful", "intensity": 0.95, "micro": "tongue",
+     "action": "dodge",
+     "params": _pad(playfulness=0.50, excitement=0.25, surprise=0.20, pleasure=0.10),
+     "line": "略略略~ 戳不到我！"},
+    {"id": "giggle", "emotion": "happy", "intensity": 0.95, "micro": "squint",
+     "action": "nod",
+     "params": _pad(pleasure=0.50, playfulness=0.30, excitement=0.25),
+     "line": "嘻嘻，好痒呀~"},
+    {"id": "focused", "emotion": "focused", "intensity": 0.70, "micro": None,
+     "action": None,
+     "params": _pad(focus=0.50, surprise=0.15, pleasure=0.10),
+     "line": "干嘛一直戳我呀？"},
+    {"id": "sleepy", "emotion": "sleepy", "intensity": 0.75, "micro": None,
+     "action": None,
+     "params": _pad(sleepiness=0.50, surprise=0.15, pleasure=-0.10),
+     "line": "唔……再让我睡五分钟嘛"},
+    {"id": "sad", "emotion": "sad", "intensity": 0.70, "micro": None,
+     "action": None,
+     "params": _pad(pleasure=-0.30, shyness=0.20, surprise=0.10),
+     "line": "你都不理我，就知道戳我……"},
+    {"id": "wave", "emotion": "joy", "intensity": 0.90, "micro": None,
+     "action": "wave",
+     "params": _pad(pleasure=0.40, excitement=0.30, playfulness=0.15),
+     "line": "嘿嘿，干嘛啦老大~"},
+]
+
+
+def pick_poke_reaction(rng=None, last: str = "") -> dict:
+    """随机挑一个「被戳」的反馈，尽量别连着来同一种。"""
+    r = rng or random
+    cand = [x for x in POKE_REACTIONS if x["id"] != last] or POKE_REACTIONS
+    return r.choice(cand)
+
+
+def dispatch_poke(st, rend, rng=None) -> dict | None:
+    """把「被戳了一下」演出来。返回实际演的反应（None = 被冷却挡了）。
+
+    3D 模式：把 spec 交给页面里的 window.__haruBridge.poke()，
+    表情 / 动作 / 台词都由页面执行（台词走桥接层自己的打字机 ——
+    页面自带的 pet.say() 会 clearInterval 从头重打，和后端分片流式来的
+    正式台词互相冲，所以不能碰那条路）。
+    2D 渲染器：只能填气泡 + 摇头 + 心心。
+    """
+    now = time.time()
+    if now - getattr(st, "poke_at", 0.0) < POKE_COOLDOWN:
+        return None
+    st.poke_at = now
+    st.poke_until = now + 2.2
+    r = pick_poke_reaction(rng, getattr(st, "poke_last", ""))
+    st.poke_last = r["id"]
+    spec = {
+        "emotion": r["emotion"],
+        "intensity": r.get("intensity", 0.85),
+        "params": r.get("params") or {},
+        "action": r.get("action"),
+        "micro": r.get("micro"),
+        "line": r.get("line", ""),
+    }
+    webgl = (rend or {}).get("webgl")
+    if (rend or {}).get("mode") == "webgl" and webgl is not None:
+        js = ("window.__haruBridge && window.__haruBridge.poke(%s)"
+              % json.dumps(spec, ensure_ascii=False))
+        webgl.evaluate_async(js)
+    else:
+        # 2D 渲染器：冒心心 / 摇头 / 气泡
+        st.bubble_text = spec["line"]
+        st.bubble_until = now + 2.6
+        if spec["action"] in ("shake", "dodge"):
+            st.shake_until = now + 0.6
+        if spec["emotion"] in ("happy", "joy", "playful", "excited", "surprised"):
+            st.pet_until = now + 1.4
+    print("[桌宠] 被戳了一下 -> %s：%s" % (r["id"], spec["line"]), flush=True)
+    return r
+
+
 # ---------------------------------------------------------------- 身上右键菜单
 def _catalog() -> dict | None:
     """角色清单（形象 / 性格 / 音色）。后端没起也能读。"""
@@ -933,6 +1142,9 @@ def build_pet_menu(cat: dict | None) -> list:
     if cat:
         items.append(("item", CMD_OPEN_SELECTOR, "打开角色选择页…"))
         items.append(("sep", 0, None))
+    # 人设长期记忆：她「一直该记得的事」，跟换角色不是一回事
+    items.append(("item", CMD_OPEN_MEMORY, "人设长期记忆…"))
+    items.append(("sep", 0, None))
     items.append(("item", CMD_TOGGLE_VISIBLE, "隐藏桌宠"))
     items.append(("item", CMD_TOGGLE_MUTE, "静音"))
     items.append(("sep", 0, None))
@@ -1127,6 +1339,13 @@ def _follow_cursor_screen(st) -> bool:
     st.pet_monitor = mon
     print("[桌宠] 鼠标换屏了，把她挪到新屏幕上：(%d, %d)"
           % (st.win_pos[0], st.win_pos[1]), flush=True)
+    # 老大真的在两块屏之间来回挪的话，这里每帧都会触发。
+    # 日志刷屏会把真正的报错冲掉，所以加个冷却：3 秒里只记一次。
+    _now = time.time()
+    if _now - getattr(st, "last_follow_log", 0.0) > 3.0:
+        st.last_follow_log = _now
+        print("[桌宠] 鼠标换屏了，把她挪到新屏幕上：(%d, %d)"
+              % (st.win_pos[0], st.win_pos[1]), flush=True)
     return True
 
 
@@ -1142,11 +1361,20 @@ def main() -> int:
                     help="精灵表目录覆盖（默认 ui/assets/pixelkid，16 位像素萌娃）")
     ap.add_argument("--no-sprite", dest="sprite", action="store_false",
                     help="不用精灵表，退回分层立绘")
-    ap.add_argument("--renderer", choices=("sprite", "param", "layered"),
-                    default="sprite",
-                    help="渲染方式：sprite=原图集（默认，托盘可随时切换），"
-                         "param=参数化 SDF 渲染（v2），"
-                         "layered=组件化分层渲染（v3，推荐）")
+    ap.add_argument("--renderer", choices=("sprite", "param", "layered", "webgl"),
+                    default=None,
+                    help="渲染方式：webgl=3D 桌宠（小柚，默认），"
+                         "sprite=原图集，param=参数化 SDF 渲染（v2），"
+                         "layered=组件化分层渲染（v3）。"
+                         "不写就用上次选的（第一次用 3D 桌宠）")
+    ap.add_argument("--webgl-width", type=int, default=260,
+                    help="3D 桌宠宽度（像素）。默认 260，比立绘版的 340 小")
+    ap.add_argument("--webgl-height", type=int, default=360,
+                    help="3D 桌宠高度（像素）。默认 360，比立绘版的 450 小")
+    ap.add_argument("--log-file", default="",
+                    help="把 stdout/stderr 双写进这个文件（崩溃留证据）。"
+                         "顺便开 faulthandler：SIGABRT/SIGSEGV 这类 C 层"
+                         "崩溃也会写进去，不用对着空白窗口猜。")
     ap.add_argument("--self-test", action="store_true", help="建窗渲染 3 帧后自动退出")
     ap.add_argument("--seconds", type=float, default=0.0, help="运行多少秒后自动退出（0=常驻）")
     ap.add_argument("--no-hooks", action="store_true",
@@ -1154,12 +1382,30 @@ def main() -> int:
     ap.add_argument("--no-tray", action="store_true", help="不建托盘图标")
     args = ap.parse_args()
 
+    if getattr(args, "log_file", ""):
+        from pet.logtee import install as _install_logtee
+        _install_logtee(args.log_file)
+
+    cfg = load_config()
+    # 渲染方式：命令行 > 上次用的 > 默认 3D 桌宠（小柚）。
+    # 选过的会记在 pet_config.json 里，托盘里换完重启还认。
+    _mode = args.renderer or cfg.get("renderer") or "webgl"
+    if _mode not in ("sprite", "param", "layered", "webgl"):
+        _mode = "webgl"
+
+    # 3D 桌宠的画面比立绘小一号（老大说「太占屏幕空间」）。
+    # 窗口尺寸是模块级常量，窗口创建和所有渲染器都读它，
+    # 所以必须在建窗之前改掉。
+    global STAGE_W, STAGE_H
+    if _mode == "webgl":
+        STAGE_W = max(120, int(args.webgl_width))
+        STAGE_H = max(160, int(args.webgl_height))
+
     sw = user32.GetSystemMetrics(0) or 1920
     sh = user32.GetSystemMetrics(1) or 1080
     x = args.x if args.x is not None else sw - STAGE_W - 60
     y = args.y if args.y is not None else sh - STAGE_H - 80
 
-    cfg = load_config()
     if args.x is None and isinstance(cfg.get("x"), int):
         x = cfg["x"]
     if args.y is None and isinstance(cfg.get("y"), int):
@@ -1203,8 +1449,24 @@ def main() -> int:
                 sprite_arg = str(_alt)
     renderer = Renderer(args.layers, sprite_arg)
     # 三套渲染器共存，随时对照切换；原图集永远留着当 fallback
-    rend = {"mode": args.renderer, "param": None, "layered": None}
-    if rend["mode"] == "param":
+    rend = {"mode": _mode, "param": None, "layered": None, "webgl": None}
+    if rend["mode"] == "webgl":
+        try:
+            from webgl_pet import WebGLPetRenderer
+            _url = _deskpet3d_url(args.port)
+            if not _url:
+                raise RuntimeError("没找到 ui/deskpet3d/deskpet3d.html")
+            _r3d = WebGLPetRenderer(_url, STAGE_W, STAGE_H)
+            if not _r3d.start():
+                raise RuntimeError(_r3d.error or "3D 渲染启动失败")
+            rend["webgl"] = _r3d
+            st.web3d_http = _url.startswith("http")
+            print(f"[桌宠] 3D 桌宠已启用（无头 Chrome 渲染 {STAGE_W}x{STAGE_H}）：{_url}",
+                  flush=True)
+        except Exception as exc:
+            print(f"[桌宠] 3D 渲染启动失败，回退精灵表：{exc}", flush=True)
+            rend["mode"] = "sprite"
+    elif rend["mode"] == "param":
         try:
             rend["param"] = ParamPetRenderer()
             print("[桌宠] 参数化渲染已启用：情绪由 PAD 连续参数实时绘制（无贴图）。",
@@ -1251,10 +1513,11 @@ def main() -> int:
                 pass
             print(f"[桌宠] 静音 {'开' if st.muted else '关'}", flush=True)
         elif cmd == CMD_TOGGLE_RENDERER:
-            order = ["sprite", "param", "layered"]
+            order = ["sprite", "param", "layered", "webgl"]
             names = {"sprite": "精灵表（原图集）",
                      "param": "参数化 SDF（v2）",
-                     "layered": "组件化分层（v3）"}
+                     "layered": "组件化分层（v3）",
+                     "webgl": "3D 桌宠（小柚）"}
             try:
                 idx = order.index(rend["mode"])
             except ValueError:
@@ -1272,8 +1535,28 @@ def main() -> int:
                 except Exception as exc:
                     print(f"[桌宠] 组件化渲染启动失败：{exc}", flush=True)
                     return
+            elif nxt == "webgl" and rend["webgl"] is None:
+                try:
+                    from webgl_pet import WebGLPetRenderer
+                    _r3d = WebGLPetRenderer(_deskpet3d_url(args.port), STAGE_W, STAGE_H)
+                    if not _r3d.start():
+                        raise RuntimeError(_r3d.error or "3D 渲染启动失败")
+                    rend["webgl"] = _r3d
+                except Exception as exc:
+                    print(f"[桌宠] 3D 渲染启动失败：{exc}", flush=True)
+                    return
             rend["mode"] = nxt
+            # 记下来：下次启动还走这一档
+            try:
+                _cfg = load_config()
+                _cfg["renderer"] = nxt
+                save_config(_cfg)
+            except Exception:
+                pass
             print(f"[桌宠] 渲染方式：{names[nxt]}", flush=True)
+        elif cmd == CMD_OPEN_MEMORY:
+            # 菜单回调在窗口线程里，开浏览器会卡住它 -> 置标记，主循环里开
+            st.open_memory = True
         elif cmd == CMD_QUIT:
             st.quit = True
             print("[桌宠] 窗口退出了。后端还在跑（模型占着内存），"
@@ -1318,19 +1601,63 @@ def main() -> int:
 
     print("[桌宠] 小团团已上桌：透明 / 置顶 / 鼠标穿透。", flush=True)
     print("[桌宠] 零全局钩子：鼠标键盘完全不拦截，不会再飘。", flush=True)
-    print("[桌宠] 鼠标移动 → 眼睛跟随；点它 → 冒心心；打字 → 嘴巴动；Alt+左键拖动；Ctrl+Alt+Q 退出。", flush=True)
+    print("[桌宠] 鼠标移动 → 眼睛跟随；点她 → 随机反应（害羞/生气/闪躲…）；"
+          "打字 → 嘴巴动；Alt+左键拖动；Ctrl+Alt+Q 退出。", flush=True)
     print(f"[桌宠] SSE 后端 {'关闭' if args.offline else f'http://127.0.0.1:{args.port}'}"
           "（没开后端也能玩，气泡/说话嘴型会自动延后生效）", flush=True)
 
     frames = 0
     started = time.time()
+    topmost_check_at = time.time()
+    http_probe_at = 0.0
+    gaze_at = 0.0
     try:
         while not st.quit:
             win.pump()
             poll_input(st)
             _follow_cursor_screen(st)
+            # 左键戳她一下 -> 随机演一个反应（害羞 / 假装生气 / 闪躲 …）
+            if st.poke:
+                st.poke = False
+                dispatch_poke(st, rend)
+            # 眼神追鼠标：页面自己只看得见窗口内的鼠标，这里推全局的。
+            # 节流到 ~12Hz —— 再快没有意义（人眼察觉不到），
+            # 而且每帧一次 CDP 往返会把渲染线程拖死。
+            if rend["mode"] == "webgl" and rend["webgl"] is not None:
+                _gt = time.time()
+                if _gt - gaze_at > 0.08:
+                    gaze_at = _gt
+                    _gv = _gaze_vector(st)
+                    if _gv is not None:
+                        _gjs = ("window.__haruBridge && window.__haruBridge."
+                                "setGaze(%.4f,%.4f)" % (_gv[0], _gv[1]))
+                        rend["webgl"].evaluate_async(_gjs)
+            # 保顶：掉出置顶层就拉回来（全屏程序抢焦点 / 系统重置 z 序都会顶掉她）
+            _tc = time.time()
+            if _tc - topmost_check_at > 1.5:
+                topmost_check_at = _tc
+                if win.ensure_topmost():
+                    print("[桌宠] 刚才被顶掉了，已拉回置顶。", flush=True)
+            # 3D 页面必须同源才收得到后端的 SSE。桌宠窗口比后端先起来
+            # 的时候只能退回 file://，而 file:// 页面里的 EventSource 连
+            # http://127.0.0.1:port 会被浏览器按跨域拒掉——台词、气泡、嘴型
+            # 全收不到（表现就是「她不说话」）。后端一起上之后切回去。
+            if (rend["mode"] == "webgl" and rend["webgl"] is not None
+                    and not getattr(st, "web3d_http", False)):
+                if _tc - http_probe_at > 2.0:
+                    http_probe_at = _tc
+                    _http_url = _deskpet3d_http_url(args.port)
+                    if _http_url and _backend_alive(args.port):
+                        if rend["webgl"].navigate(_http_url):
+                            st.web3d_http = True
+                            print("[桌宠] 后端起来了，3D 页面切回 http://"
+                                  "（台词/气泡/嘴型恢复）", flush=True)
             if st.quit:
                 break
+            if st.open_memory:
+                st.open_memory = False
+                webbrowser.open(
+                    f"http://127.0.0.1:{args.port}/persona-memory.html")
             if st.release_backend:
                 st.release_backend = False
                 _r = release_backend(args.port)
@@ -1351,30 +1678,69 @@ def main() -> int:
                     and time.time() - st.agent_state_at > 8.0):
                 st.agent_state = "idle"
             # 在她身上按了右键 -> 弹菜单
+            #
+            # 但**不能马上弹**：桌宠窗口是鼠标穿透的（WS_EX_TRANSPARENT），
+            # 这次右键**也会**被送到下层窗口（浏览器 / 资源管理器 / 终端），
+            # 那边会弹出它自己的右键菜单。桌宠的菜单是后弹的，
+            # 会被压在下面盖住（老大报的现象）。
+            #
+            # 所以延后 MENU_DELAY 再弹：这段时间里把下层那个菜单关掉
+            # （cancel_foreign_menus 只能在我们自己的菜单没弹出来时用，
+            #  原因见 tray.py 里的说明），然后弹我们的。
             if st.menu_at is not None:
-                mmx, mmy = st.menu_at
+                st.menu_pos = st.menu_at
                 st.menu_at = None
-                cmd = show_pet_menu(owner.hwnd if owner else win.hwnd, mmx, mmy)
-                if cmd:
-                    cat = _catalog() or {}
-                    spec = resolve_menu_command(cmd, cat)
-                    if spec:
-                        if spec.get("sprite"):
-                            st.sprite_id = spec["sprite"]   # 形象本地立刻换
-                        apply_character(spec, st, args.port)
-                    elif cmd == CMD_OPEN_SELECTOR:
-                        webbrowser.open(f"http://127.0.0.1:{args.port}/character.html")
-                    else:
-                        on_menu(cmd)
+                st.menu_show_at = time.time() + MENU_DELAY
+            if st.menu_show_at:
+                if time.time() < st.menu_show_at:
+                    # 等待期间它一弹出来就关掉，别让用户看见那一闪
+                    cancel_foreign_menus()
+                else:
+                    st.menu_show_at = 0.0
+                    killed = cancel_foreign_menus()
+                    if killed:
+                        print(f"[桌宠] 关掉了下层窗口弹出来的右键菜单：{killed} 个",
+                              flush=True)
+                    mmx, mmy = st.menu_pos
+                    cmd = show_pet_menu(owner.hwnd if owner else win.hwnd, mmx, mmy)
+                    if cmd:
+                        cat = _catalog() or {}
+                        spec = resolve_menu_command(cmd, cat)
+                        if spec:
+                            if spec.get("sprite"):
+                                st.sprite_id = spec["sprite"]   # 形象本地立刻换
+                            apply_character(spec, st, args.port)
+                        elif cmd == CMD_OPEN_SELECTOR:
+                            webbrowser.open(
+                                f"http://127.0.0.1:{args.port}/character.html")
+                        elif cmd == CMD_OPEN_MEMORY:
+                            st.open_memory = True  # 主循环里开，别在菜单线程里阻塞
+                        else:
+                            on_menu(cmd)
             t0 = time.time()
             if rend["mode"] == "param" and rend["param"] is not None:
                 frame = rend["param"].render(t0, st)
             elif rend["mode"] == "layered" and rend["layered"] is not None:
                 frame = rend["layered"].render(t0, st)
+            elif rend["mode"] == "webgl" and rend["webgl"] is not None:
+                frame = rend["webgl"].render(t0, st)
             else:
                 frame = renderer.render(t0, st)
             ok = win.present(frame)
             frames += 1
+            # 调试钩子：HARU_DUMP_FRAME=1 时把真正呈现的那一帧落盘，
+            # 用来查「窗口上什么都没有」这类问题（帧源空？还是呈现路径不对？）
+            _dump = os.environ.get("HARU_DUMP_FRAME")
+            if _dump and frames in (5, 30):
+                try:
+                    _p = Path(ROOT) / "logs" / ("present_%d.png" % frames)
+                    _p.parent.mkdir(exist_ok=True)
+                    _a = np.asarray(frame.convert("RGBA"))
+                    frame.save(_p)
+                    _n = int((_a[:, :, 3] > 8).sum())
+                    print("[桌宠] 落盘呈现帧 %s size=%s opaque=%d" % (_p, frame.size, _n), flush=True)
+                except Exception as _exc:
+                    print(f"[桌宠] 落盘呈现帧失败：{_exc}", flush=True)
             if not ok and frames <= 2:
                 print(f"[桌宠] UpdateLayeredWindow 失败：{ctypes.get_last_error()}", flush=True)
             if args.self_test and frames >= 3:
@@ -1386,7 +1752,8 @@ def main() -> int:
             now = time.time()
             # 待机时降到 IDLE_FPS，少占 CPU；有互动/说话/拖动时满帧保证跟手
             active = (st.talking or now < st.typing_until or now < st.pet_until
-                      or now < st.shake_until or now < st.bubble_until or st.dragging)
+                      or now < st.shake_until or now < st.bubble_until or st.dragging
+                      or now < st.poke_until)
             dt = 1.0 / (FPS if active else IDLE_FPS) - (now - t0)
             if dt > 0:
                 time.sleep(dt)
@@ -1395,8 +1762,11 @@ def main() -> int:
     finally:
         stop.set()
         try:
-            save_config({"x": st.win_pos[0], "y": st.win_pos[1],
-                         "click_through": st.click_through})
+            _cfg = load_config()
+            _cfg.update({"x": st.win_pos[0], "y": st.win_pos[1],
+                         "click_through": st.click_through,
+                         "renderer": rend["mode"]})
+            save_config(_cfg)
         except Exception:
             pass
         if st.tray is not None:
