@@ -1,0 +1,29 @@
+# 本地开源 TTS —— 用来生成没有版权问题的参考音
+#
+#   pip install -r requirements-voice.txt
+#
+# 模型本体不在 pip 里：首次运行 scripts/make_voice_candidates.py 会从 HuggingFace
+# 拉 hexgrad/Kokoro-82M-v1.1-zh（Apache-2.0，约 330MB）。
+#
+# 许可：Kokoro-82M-v1.1-zh 是 Apache-2.0；中文语料由龙猫数据免费且无偿提供。
+# 产物（合成出来的 wav）可自由分发。
+
+kokoro>=0.9.4
+misaki>=0.9.4
+
+# misaki 中文 G2P 的分词 / 注音 / 数字读法
+jieba>=0.42
+pypinyin>=0.55
+pypinyin-dict>=0.9
+cn2an>=0.5
+ordered-set>=4.1
+
+# misaki 英文回退 + espeak（中文不需要，但 kokoro 导入时要）
+num2words>=0.5
+proces>=0.1
+phonemizer>=3.6
+espeakng-loader>=0.2
+spacy>=3.8
+
+# 音频分析（测基频 / 升调 / 裁静音）
+librosa>=0.10

@@ -47,7 +47,7 @@ scripts\start_all.bat
 |---|---|---|
 | 形象 | `pixelkid`（像素丫头）/ `pixelcat`（猫耳少女）/ `pixelboy`（像素小子） | 不用，桌宠窗口本地换精灵表，秒切 |
 | 性格 | `tuan` 软萌 / `sharp` 毒舌 / `quiet` 安静 / `anchor` 主播腔 | 要，重建会话（几秒） |
-| 音色 | `huihui` `xiaoyi` `xiaoxiao` `yunjian` `yunxi` `yunxia` | 要，重建会话（几秒） |
+| 音色 | `huihui` `kokoro_loli` `xiaoyi` `xiaoxiao` `yunjian` `yunxi` `yunxia` | 要，重建会话（几秒） |
 
 四种方式：
 
@@ -56,7 +56,7 @@ scripts\start_all.bat
 ```
 选择角色   ▸ 团团 / 咪咪 / 小胖 / 小迪
 选择性格   ▸ 软萌 / 毒舌 / 安静 / 主播
-选择音色   ▸ 6 个音色
+选择音色   ▸ 7 个音色
 打开角色选择页…
 ---
 隐藏桌宠 / 静音 / 退出桌宠
@@ -165,7 +165,7 @@ scripts\start_122b.bat
 | 改动 | 说明 |
 |---|---|
 | **不再说到一半被掐断** | 语音门控从「按 token 判静音」改成「按音频能量」；放行权限锁到整轮结束；轮次结束按真静音算而不是按文字空档。定位过程和实测数据见 [docs/fix-cutoff-v3.1.md](docs/fix-cutoff-v3.1.md) |
-| **换音色** | 参考音从 Windows SAPI（听着像老阿姨）换成 Edge TTS 的 zh-CN-XiaoyiNeural（活泼年轻），5 个候选在 assets/voices/ |
+| **换音色** | 参考音换成 **Kokoro-82M-v1.1-zh**（Apache-2.0，中文语料由龙猫数据无偿提供）合成的少女音，许可干净；79 个候选在 assets/voices/kokoro/audition.html |
 | **像素萌娃** | 形象推翻手绘立绘，改成 16 位像素小丫头，五套动画由多模态模型生成，见 [docs/art-pixelkid.md](docs/art-pixelkid.md) |
 | **嘴型跟声音** | 后端每帧把真实音量推给桌宠，嘴按音量开合；待机改成安静的 `stand`，闹腾只作点缀 |
 | **话多话少** | `--eop-bias` 是真旋钮（实测说话占比 44.5%→76.5%），`--idle-seconds` 默认 4 分钟 |
@@ -179,6 +179,11 @@ scripts\test_pet_menu.py                              # 真弹一次右键菜单
 .venv-clean\Scripts\python.exe scripts\verify_cutoff.py               # 端到端验证「没有被掐断」
 .venv-clean\Scripts\python.exe scripts\verify_reacts.py              # 端到端验证「她对麦克风里的话有反应」（会出声）
 .venv-clean\Scripts\python.exe scripts\make_voice_reference.py --list # 看可用音色
+.venv-clean\Scripts\python.exe scripts\make_voice_candidates.py     # 跑一遍 Kokoro 全量中文女声（55 个，Apache-2.0）
+.venv-clean\Scripts\python.exe scripts\make_voice_shifted.py       # 给候选做整半音升调变体（补偿模型压低音高）
+.venv-clean\Scripts\python.exe scripts\build_voice_audition.py     # 生成试听对比页 audition.html
+.venv-clean\Scripts\python.exe scripts\rename_pet.py --check      # 改名一致性自检
+.venv-clean\Scripts\python.exe scripts\rename_pet.py --new-name 小满 --short 满   # 一键改全仓库的名字
 .venv-clean\Scripts\python.exe scripts\record_voice.py        # 录自己的参考音（先停后端）
 .venv-clean\Scripts\python.exe scripts\build_pixelkid.py             # 精灵表切帧（先 --dry-run）
 .venv-clean\Scripts\python.exe scripts\probe_talkativeness.py      # 量「话多话少」（eop_bias 对照）
@@ -236,7 +241,9 @@ main.py --backend llama      # 换 122B（GGUF，见 docs/deploy-122b.md）
   实测结论：在本机声学环境里回声和真人语音**分不开**（包络相关 0.50→0.54 几乎不变），
   回声闸只能挡一部分，见 docs/v3.3-voice-polish.md。
 - 启动时那 2 秒自检要**真的说一句话**，否则探针会挑错设备（会打印警告提示）。
-- Haru 不带音色文件。`assets/voice.wav` 是用 Edge TTS 生成的温润女声锚点，
-  正式用请换成你有权使用的真人录音或自己的 TTS 音色。
+- Haru 不带音色文件。`assets/voice.wav` 现在是 **Kokoro-82M-v1.1-zh**（Apache-2.0，
+  中文语料由龙猫数据免费无偿提供）合成的少女音锚点，许可干净、可自由分发。
+  要换音色跑 `scripts/set_reference.py <wav>`；要试听全部候选看
+  `assets/voices/kokoro/audition.html`。
 - **生成美术前先 `--dry-run`**：切帧脚本会打印每张图的尺寸，确认画布不是几十万像素
   再真跑。2026-12-06 那次死机就是画布被算成 46 万像素、单张位图 0.6GB 顶爆内存。

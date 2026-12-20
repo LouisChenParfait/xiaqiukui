@@ -50,10 +50,15 @@ DEFAULT_SPRITE = "pixelkid"
 # ------------------------------------------------------------------ 音色
 # path 相对项目根。参考音频要求 3 秒~3 分钟、单声道。
 VOICES: dict[str, dict] = {
+    "kokoro_loli": {
+        "name": "少女音（Kokoro 开源）",
+        "path": "assets/voices/kokoro/zf_092.wav",
+        "desc": "Kokoro-82M-v1.1-zh，Apache-2.0，中文语料无偿授权，基频约 347Hz",
+    },
     "huihui": {
-        "name": "温润女声",
+        "name": "现役少女音",
         "path": "assets/voice.wav",
-        "desc": "老大自己录的那条，温和不嗲",
+        "desc": "Kokoro-82M-v1.1-zh 开源少女音（Apache-2.0），已设为默认参考音",
     },
     "xiaoyi": {
         "name": "甜美女声",

@@ -28,3 +28,6 @@ sounddevice>=0.5          # 麦克风采集 + 本地播放
 # 可选：美术资产处理（抠图 / 表情分层）
 # rembg>=2.0              # 需额外下载 u2net.onnx 模型
 # pillow>=10
+
+# 可选：本地开源 TTS（生成无版权风险的参考音）
+# 单独装：pip install -r requirements-voice.txt
