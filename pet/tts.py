@@ -52,8 +52,11 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import queue
+import subprocess
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -167,6 +170,187 @@ class KokoroEngine(TTSEngine):
         return "kokoro:%s" % self.voice
 
 
+class CosyVoiceEngine(TTSEngine):
+    """CosyVoice2-0.5B 流式嗓子（Apache-2.0，零样本克隆）。
+
+    为什么走 sidecar 进程
+    --------------------
+    CosyVoice 的依赖装在它自己的 wzf310（Python 3.10）环境里，
+    Haru 主进程是 .venv-clean（Python 3.12）—— 两个解释器不通用。
+    所以引擎把活交给 pet/cosyvoice_sidecar.py：
+      wzf310/python.exe pet/cosyvoice_sidecar.py --root <CosyVoice 根目录>
+    主进程只通过 stdin/stdout 的 JSON 行收发命令和 PCM 块。
+
+    音色
+    ----
+    assets/voices/cosy/<voice>.json：
+      {"wav": "qiuku_ref.wav", "text": "参考音里说的那句话"}
+    参考音是 VoxCPM2 Voice Design 按描述捏出来的（离线），
+    这里拿它做 zero-shot 克隆 —— 2B 的 VoxCPM2 没法跟 27B 大脑共存。
+    """
+
+    name = "cosyvoice"
+    DEFAULT_ROOT = "D:/AI_TTS/CosyVoice-V50/CosyVoice-V50/CosyVoice-V50"
+    MODEL = "pretrained_models/CosyVoice2-0.5B"
+
+    def __init__(self, voice: str = "qiuku", root: Optional[str] = None,
+                 voices_dir: Optional[str] = None):
+        self.voice = (voice or "qiuku").strip()
+        self.root = (root or os.environ.get("HARU_COSY_VOICE_ROOT")
+                     or self.DEFAULT_ROOT)
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.voices_dir = voices_dir or os.path.join(here, "assets",
+                                                     "voices", "cosy")
+        self._lock = threading.RLock()
+        self._send_lock = threading.Lock()
+        self._proc = None
+        self._log = None
+        self._prompt_wav = ""
+        self._prompt_text = ""
+        self._next_id = 0
+        self._current_id = 0
+
+    def load(self) -> None:
+        with self._lock:
+            if self._proc is not None:
+                return
+            manifest = os.path.join(self.voices_dir, self.voice + ".json")
+            with open(manifest, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            wav = meta.get("wav", "")
+            if wav and not os.path.isabs(wav):
+                wav = os.path.join(self.voices_dir, wav)
+            if not os.path.exists(wav):
+                raise FileNotFoundError("参考音不存在：%s" % wav)
+            self._steps = int(meta.get("steps", 10) or 10)
+            self._no_cfg = bool(meta.get("no_cfg", False))
+            py = (os.environ.get("HARU_COSY_VOICE_PYTHON")
+                  or os.path.join(self.root, "wzf310", "python.exe"))
+            sidecar = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "cosyvoice_sidecar.py")
+            if not os.path.exists(py):
+                raise FileNotFoundError("找不到 CosyVoice 的 python：%s" % py)
+            env = os.environ.copy()
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PYTHONUNBUFFERED"] = "1"
+            env.setdefault("HF_HUB_OFFLINE", "1")
+            env.setdefault("TRANSFORMERS_OFFLINE", "1")
+            here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            log_dir = os.path.join(here, "logs")
+            os.makedirs(log_dir, exist_ok=True)
+            self._log = open(os.path.join(log_dir, "cosyvoice_sidecar.log"), "ab")
+            flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
+            self._proc = subprocess.Popen(
+                [py, sidecar, "--root", self.root, "--model", self.MODEL,
+                 "--steps", str(self._steps)]
+                + (["--no-cfg"] if self._no_cfg else []),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=self._log, env=env, text=True, encoding="utf-8",
+                errors="replace", bufsize=1, creationflags=flags)
+            line = self._proc.stdout.readline()
+            if not line:
+                self._proc = None
+                raise RuntimeError("CosyVoice sidecar 没起来（看 logs/cosyvoice_sidecar.log）")
+            msg = json.loads(line)
+            if msg.get("type") != "ready":
+                raise RuntimeError("CosyVoice sidecar 启动失败：%s" % (msg,))
+            self._prompt_wav = wav
+            self._prompt_text = meta.get("text", "")
+
+    def _send(self, obj) -> None:
+        proc = self._proc
+        if proc is None or proc.stdin is None:
+            raise RuntimeError("CosyVoice sidecar 没启动")
+        with self._send_lock:
+            proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+
+    def cancel(self) -> None:
+        """让正在合成的那一句闭嘴（sidecar 会把生成器耗完但不往外吐）。"""
+        with self._lock:
+            sid = self._current_id
+        if sid <= 0:
+            return
+        try:
+            self._send({"cmd": "cancel", "id": sid})
+        except Exception:
+            pass
+
+    def synth_stream(self, text: str):
+        """逐块产出 float32 24kHz 波形（一块约 1 秒）。"""
+        self.load()
+        proc = self._proc
+        with self._lock:
+            self._next_id += 1
+            sid = self._next_id
+            self._current_id = sid
+        self._send({"cmd": "speak", "id": sid, "text": text,
+                    "prompt_wav": self._prompt_wav,
+                    "prompt_text": self._prompt_text})
+        try:
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("CosyVoice sidecar 断开")
+                msg = json.loads(line)
+                if int(msg.get("id", -1)) != sid:
+                    continue
+                kind = msg.get("type")
+                if kind == "chunk":
+                    raw = base64.b64decode(msg.get("pcm", ""))
+                    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    if a.size:
+                        yield a
+                elif kind == "end":
+                    return
+                elif kind == "error":
+                    raise RuntimeError("CosyVoice 合成失败：%s" % msg.get("message"))
+        finally:
+            with self._lock:
+                if self._current_id == sid:
+                    self._current_id = 0
+
+    def synth(self, text: str) -> np.ndarray:
+        pieces = list(self.synth_stream(text))
+        if not pieces:
+            return np.zeros(0, dtype=np.float32)
+        return np.concatenate(pieces).astype(np.float32)
+
+    def describe(self) -> str:
+        return "cosyvoice:%s" % self.voice
+
+    def close(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                with self._send_lock:
+                    proc.stdin.write(json.dumps({"cmd": "shutdown"}) + "\n")
+                    proc.stdin.flush()
+        except Exception:
+            pass
+        self._proc = None
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            if self._log is not None:
+                self._log.close()
+        except Exception:
+            pass
+        self._log = None
+
+
 def preload_tts_imports() -> None:
     """主线程先把 TTS 的依赖导进来（起线程之前调）。
 
@@ -204,7 +388,9 @@ def build_engine(spec: str, *, speed: float = 1.0) -> Optional[TTSEngine]:
     arg = arg.strip()
     if name == "kokoro":
         return KokoroEngine(voice=arg or "zf_042", speed=speed)
-    raise ValueError("不认识的 TTS 引擎：%s（现在支持 kokoro:音色id）" % spec)
+    if name in ("cosyvoice", "cosy"):
+        return CosyVoiceEngine(voice=arg or "qiuku")
+    raise ValueError("不认识的 TTS 引擎：%s（现在支持 kokoro:音色id / cosyvoice:音色名）" % spec)
 
 
 class TTSVoice:
@@ -329,6 +515,17 @@ class TTSVoice:
             self._q.put(item)
         # 已经合成好、还在播放队列里的，播的时候自己跳过
         # （Queue 不好按条件删除，用代数 + 作废集合在播的那头判）
+        # 正在流式合成的也要让引擎知道：CosyVoice 边合成边吐块，
+        # 不通知它会把整句跑完（白白占着显卡）。
+        with self._lock:
+            inflight_tag = self._inflight[1] if self._inflight else None
+        if tag is None or inflight_tag == tag:
+            cancel_engine = getattr(self.engine, "cancel", None)
+            if callable(cancel_engine):
+                try:
+                    cancel_engine()
+                except Exception:
+                    pass
 
     def drained(self, tag=None) -> bool:
         """这一轮的声音是不是已经**全部播完**了。
@@ -401,6 +598,35 @@ class TTSVoice:
                 self._finish(gen, tag)
                 continue
             t0 = time.monotonic()
+            stream_fn = getattr(self.engine, "synth_stream", None)
+            if callable(stream_fn):
+                # 流式引擎（CosyVoice）：边合成边吐块，吐一块就交给播放线程。
+                try:
+                    for piece in stream_fn(text):
+                        piece = np.asarray(piece, dtype=np.float32).reshape(-1)
+                        if not piece.size:
+                            continue
+                        nf = (len(piece) + FRAME_SAMPLES - 1) // FRAME_SAMPLES
+                        with self._lock:
+                            alive = ((gen == self._gen)
+                                     and (tag not in self._cancelled))
+                            if alive:
+                                self._buf_frames[tag] = (
+                                    self._buf_frames.get(tag, 0) + nf)
+                        if alive:
+                            self._pq.put((gen, tag, piece, t_enqueue))
+                        if self._stop.is_set():
+                            break
+                except Exception as exc:
+                    self.errors += 1
+                    self._diag("TTS 流式合成失败：%s" % exc)
+                dt = (time.monotonic() - t0) * 1000.0
+                self.synth_ms_sum += dt
+                self.synth_ms_max = max(self.synth_ms_max, dt)
+                with self._lock:
+                    self._inflight = None
+                self._finish(gen, tag)
+                continue
             try:
                 audio = self.engine.synth(text)
             except Exception as exc:

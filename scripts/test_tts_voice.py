@@ -93,6 +93,36 @@ class FakeEngine:
         return "fake"
 
 
+class FakeStreamEngine:
+    """假流式引擎：一句分几块吐，块与块之间隔一小会儿（模拟 CosyVoice）。"""
+
+    name = "fake-stream"
+
+    def __init__(self, pieces=3, frames_per_piece=2, level=0.2, gap=0.15):
+        self.pieces = pieces
+        self.frames_per_piece = frames_per_piece
+        self.level = level
+        self.gap = gap
+        self.calls = []
+        self.cancel_calls = 0
+
+    def load(self):
+        pass
+
+    def synth_stream(self, text):
+        self.calls.append(text)
+        for _ in range(self.pieces):
+            time.sleep(self.gap)
+            yield np.full(3200 * self.frames_per_piece, self.level,
+                          dtype=np.float32)
+
+    def cancel(self):
+        self.cancel_calls += 1
+
+    def describe(self):
+        return "fake-stream"
+
+
 class QueuePlayer:
     """会真的排队（能测背压和 drained）的假播放器。"""
 
@@ -200,6 +230,12 @@ def test_engine_factory():
     e = build_engine("kokoro:zf_042")
     check("kokoro:zf_042 能造出来", e is not None and e.voice == "zf_042",
           getattr(e, "voice", None))
+    e2 = build_engine("cosyvoice:qiuku")
+    check("cosyvoice:qiuku 能造出来（流式引擎）",
+          e2 is not None and e2.voice == "qiuku", getattr(e2, "voice", None))
+    e3 = build_engine("cosy:qiuku")
+    check("cosy:qiuku 是同一个引擎（别名）",
+          type(e3).__name__ == "CosyVoiceEngine", type(e3).__name__)
     check("不认识的引擎要报错", _raises(lambda: build_engine("wat:1")))
 
 
@@ -278,6 +314,50 @@ def test_voice_pipeline():
             return v.drained(7)
         ok = wait_until(pump2)
         check("播完之后 drained 为真", ok, v.stats())
+    finally:
+        v.stop()
+
+
+def test_voice_stream():
+    print("")
+    print("== 嗓子层：流式引擎边合成边推（CosyVoice）==")
+    eng = FakeStreamEngine(pieces=3, frames_per_piece=2, gap=0.15)
+    pl = QueuePlayer()
+    v = TTSVoice(eng, pl, high_water=20)
+    v.start()
+    try:
+        v.speak("今天天气不错。", tag=9)
+        ok = wait_until(lambda: len(pl.pushed) >= 2, timeout=1.0)
+        check("第一块到了就推给播放器（不等整句）",
+              ok and len(pl.pushed) == 2, len(pl.pushed))
+        check("还没吐完时不算 drained", not v.drained(9))
+        ok = wait_until(lambda: len(pl.pushed) >= 6, timeout=3.0)
+        check("三块共 6 帧都推完", ok and len(pl.pushed) == 6, len(pl.pushed))
+
+        def pump():
+            pl.drain()
+            return v.drained(9)
+        check("播完 drained 为真", wait_until(pump, timeout=2.0), v.stats())
+    finally:
+        v.stop()
+
+
+def test_voice_stream_cancel():
+    print("")
+    print("== 嗓子层：流式合成中途插话，作废后不再推块 ==")
+    eng = FakeStreamEngine(pieces=5, frames_per_piece=2, gap=0.15)
+    pl = QueuePlayer()
+    v = TTSVoice(eng, pl, high_water=20)
+    v.start()
+    try:
+        v.speak("老大，你听我说。", tag=4)
+        wait_until(lambda: len(pl.pushed) >= 2, timeout=1.0)
+        v.cancel(4)
+        check("插话会通知引擎取消", eng.cancel_calls >= 1, eng.cancel_calls)
+        n_at_cancel = len(pl.pushed)
+        time.sleep(0.6)
+        check("作废后不再往播放器推新帧",
+              len(pl.pushed) == n_at_cancel, (n_at_cancel, len(pl.pushed)))
     finally:
         v.stop()
 
@@ -400,6 +480,8 @@ def main():
     test_player_fill_switch()
     test_flush_partial()
     test_voice_pipeline()
+    test_voice_stream()
+    test_voice_stream_cancel()
     test_voice_cancel()
     test_dialogue_tts_branch()
     test_dialogue_parrot_blocked()
