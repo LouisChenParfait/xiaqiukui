@@ -132,6 +132,7 @@
   var bubbleHideTimer = null; // 自动隐藏
   var bubbleLast = '';        // 上一片文本（判延续用）
   var bubbleLastKind = '';
+  var bubbleDeadline = 0;     // 气泡最晚什么时候必须灭（毫秒时间戳，硬兜底）
 
   // 闲置闲聊（模型自己冒出来的）是背景音，不该把正式台词挤出气泡/表情
   var CHATTER_KINDS = { idle_long: 1, idle: 1, idle_short: 1 };
@@ -212,10 +213,13 @@
 
   function bubbleScheduleHide() {
     if (bubbleHideTimer) clearTimeout(bubbleHideTimer);
+    var delay = Math.max(1800, bubbleShown * 120);
+    // 硬兜底：定时器万一丢了/被冲掉，每帧的截止时间也会把气泡灭掉
+    bubbleDeadline = nowMs() + delay + 2500;
     bubbleHideTimer = setTimeout(function () {
       var el = bubbleGet();
       if (el) el.classList.remove('show');
-    }, Math.max(1800, bubbleShown * 120));
+    }, delay);
   }
 
   // 打字间隔：字越多打越快，别让人等半天
@@ -257,6 +261,12 @@
     bubbleLast = t;
     bubbleLastKind = kind || '';
     el.classList.add('show');
+    // 硬兜底截止时间：最慢 45ms/字打完 + 显示时长 + 余量。
+    // 事故（2026-12-21）：隐藏只靠 bubbleScheduleHide 的 setTimeout，
+    // 一旦它没排上或被冲掉，气泡就永远挂在头顶（「老大，请转。」镶死），
+    // 只能改 DOM 才清得掉。每帧的 frame() 会按这个时间强制收掉。
+    bubbleDeadline = nowMs() + bubbleFull.length * 45
+      + Math.max(2600, bubbleFull.length * 120) + 2500;
     if (!bubbleTimer) {
       var typeDelay = bubbleTypeDelay(bubbleFull.length);
       bubbleTimer = setInterval(function () {
@@ -773,6 +783,14 @@
       clearInterval(bubbleTimer);
       bubbleTimer = null;
       bubbleScheduleHide();
+    }
+    // 硬兜底：过了截止时间还亮着 -> 强制灭掉（不管定时器还在不在）
+    if (bubbleDeadline && nowMs() > bubbleDeadline) {
+      bubbleDeadline = 0;
+      if (bubbleTimer) { clearInterval(bubbleTimer); bubbleTimer = null; }
+      if (bubbleHideTimer) { clearTimeout(bubbleHideTimer); bubbleHideTimer = null; }
+      var bEl = bubbleGet();
+      if (bEl) { bEl.classList.remove('show'); bEl.textContent = ''; }
     }
     // 眼神：说话时面朝前；不说话时优先用桌面壳推来的鼠标位置
     var emo = window.pet && window.pet._debug && window.pet._debug.emo;
