@@ -224,10 +224,14 @@ class UtteranceAssembler:
 
         if len(self._turn.sentences) > self.max_sentences:
             # 超额：只留最后几句，早先的丢掉（防长篇大论）
+            #
+            # v3.7.1：**别再改 _turn.text / _buf / _raw**。
+            # 以前这里把显示文本换成「最后 6 句拼起来」，于是气泡文本在一轮中途
+            # 被**整段替换** —— 前端判定「不是上一片的延续」，打字机从头重打，
+            # 气泡就跳一下（真实 196 轮回放实测：10 次）。
+            # 显示文本的唯一来源是 _raw（只增不减）：一轮之内气泡文本永远是
+            # 「在末尾追加」，前端一定认成延续，不会重开。
             self._turn.sentences = self._turn.sentences[-self.max_sentences:]
-            self._turn.text = "".join(self._turn.sentences)
-            self._buf = self._turn.text
-            self._raw = self._turn.text
         return out
 
     def finish(self) -> str:

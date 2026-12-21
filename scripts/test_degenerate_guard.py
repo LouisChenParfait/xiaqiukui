@@ -189,6 +189,75 @@ def test_degenerate_cut():
             pass
 
 
+def test_long_hole_cut():
+    print("")
+    print("== 句中哑掉一大截又接着出字 -> 整轮作废 + 换新会话 ==")
+    from pet.dialogue import Dialogue, DialogueConfig
+
+    # 剧本 = 真机退化轮的样子（v3.7.1 实测）：
+    #   说一句 -> 哑 20 帧（2.7s）-> 又接着出字，而且内容在复读自己
+    script = ([frame("说。")]
+              + [frame("", level=0.0) for _ in range(20)]
+              + [frame("你说了什么话？")]
+              + [frame("", level=0.0) for _ in range(30)])
+    be = ScriptBackend(script)
+    pl = FakePlayer()
+    d = Dialogue(backend=be, memory=None, player=pl,
+                 config=DialogueConfig(persona="tuan"))
+    d.start()
+    for _ in range(40):
+        if d.long_hole_turns:
+            break
+        d.feed(None, False, 0.0)
+    check("句中哑掉被识别出来", d.long_hole_turns == 1, d.long_hole_turns)
+    check("这一轮被收了（不在说话状态）", not d.speaking, d.speaking)
+    check("队列里的声音被清掉（不会照播）", pl.cleared >= 1, pl.cleared)
+    check("切断后不许她自己开新一轮", d._allow_until == 0.0, d._allow_until)
+
+
+def test_lead_in_silence_not_cut():
+    print("")
+    print("== 一轮开头就哑很久，不算退化 ==")
+    from pet.dialogue import Dialogue, DialogueConfig
+
+    # 还没说话就安静了很久，然后才开口：这是正常的起头留白
+    script = ([frame("", level=0.0) for _ in range(20)]
+              + [frame("老大你在吗")]
+              + [frame("", level=0.0) for _ in range(10)])
+    be = ScriptBackend(script)
+    pl = FakePlayer()
+    d = Dialogue(backend=be, memory=None, player=pl,
+                 config=DialogueConfig(persona="tuan"))
+    d.start()
+    for _ in range(25):
+        d.feed(None, False, 0.0)
+    check("起头留白没有被当成哑轮", d.long_hole_turns == 0,
+          d.long_hole_turns)
+
+
+def test_normal_pause_not_cut():
+    print("")
+    print("== 正常的短停顿不能被当成退化 ==")
+    from pet.dialogue import Dialogue, DialogueConfig
+
+    # 每 8 帧说一次，中间只安静 7 帧（< 12 帧的阀值）
+    script = []
+    for i in range(60):
+        if i % 8 == 0:
+            script.append(frame("老大你好", level=0.05))
+        else:
+            script.append(frame("", level=0.0))
+    be = ScriptBackend(script)
+    pl = FakePlayer()
+    d = Dialogue(backend=be, memory=None, player=pl,
+                 config=DialogueConfig(persona="tuan"))
+    d.start()
+    for _ in range(50):
+        d.feed(None, False, 0.0)
+    check("正常短停顿没有被当成哑轮", d.long_hole_turns == 0,
+          d.long_hole_turns)
+
+
 def test_mic_cooldown():
     print("")
     print("== 麦克风冷静期（切断回声喂回模型）==")
@@ -334,6 +403,9 @@ def main() -> int:
     print("Haru v2.5 嗓叫闭环守卫自检")
     print("=" * 44)
     test_degenerate_cut()
+    test_long_hole_cut()
+    test_lead_in_silence_not_cut()
+    test_normal_pause_not_cut()
     test_mic_cooldown()
     test_normal_turn_not_cut()
     test_parrot_resets()

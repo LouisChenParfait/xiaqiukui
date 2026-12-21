@@ -155,6 +155,10 @@ class AudioPlayer:
         self._hole_run = 0             # 当前这段空洞已经填了几帧
         self._holes_fixed = 0          # 填了几处空洞（诊断）
         self._hole_frames_filled = 0   # 填了几帧（诊断）
+        self._hole_runs = 0            # 一共遇到几段空洞（诊断）
+        self._long_holes = 0           # 其中「句中长空洞」有几段（诊断）
+        self._long_hole_frames = 0     # 长空洞一共有多少帧（诊断）
+        self._hole_had_prev = False    # 当前这段空洞前面有没有声音（区分起头留白）
         self._out_rate = SAMPLE_RATE      # 输出设备实际采样率（不等于 24k 时要重采样）
         self._out_channels = 1
         self._rs_buf = None               # 重采样跨帧缓冲
@@ -496,7 +500,10 @@ class AudioPlayer:
                 "underruns": self.underruns, "drops": self.drops,
                 "underrun_events": self.underrun_events,
                 "holes_fixed": self._holes_fixed,
-                "hole_frames_filled": self._hole_frames_filled}
+                "hole_frames_filled": self._hole_frames_filled,
+                "hole_runs": self._hole_runs,
+                "long_holes": self._long_holes,
+                "long_hole_frames": self._long_hole_frames}
 
     def push(self, pcm, tag=None) -> None:
         """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。
@@ -519,12 +526,23 @@ class AudioPlayer:
             return
         lvl = self._level(pcm)
         if lvl < self._hole_rms:
+            if self._hole_run == 0:
+                self._hole_runs += 1
+                # 这段空洞前面有没有声音：起头的留白不算「句中长空洞」，
+                # 中间哑掉的才算（那才是模型音频头的病）。
+                self._hole_had_prev = self._last_loud is not None
+            self._hole_run += 1
             filled = self._fill_tail(pcm)
             if filled is not None:
                 pcm = filled
                 self._holes_fixed += 1
                 self._hole_frames_filled += 1
         else:
+            if self._hole_run > 3 and self._hole_had_prev:
+                # 句中哑掉超过 3 帧：填了就是「嗡嗡」，只能记数。
+                # 真实 196 轮实测：273 段空洞里 102 段是这种，占空洞总帧数 75%。
+                self._long_holes += 1
+                self._long_hole_frames += self._hole_run
             self._hole_run = 0
             self._last_loud = pcm
         self._push_now(pcm, tag)
@@ -534,7 +552,7 @@ class AudioPlayer:
 
         填不了就返回 None（原样放行）。
         """
-        if self._last_loud is None or self._hole_run >= 3:
+        if self._last_loud is None or self._hole_run > 3:
             # 空洞超过 3 帧：那是真的停顿（词与词之间的正常间隔），
             # 再填下去就变成「说完话还在嗡嗡」。
             return None
@@ -547,12 +565,11 @@ class AudioPlayer:
             # 余音：同一段波形重复，每重复一次衰减 9dB。
             # 第一遍原样 -> 和上一帧严丝合缝，接缝处一点咔哒都没有。
             # 跨帧也衰减：这段空洞的第 2 帧就是 -9dB，第 3 帧 -18dB。
-            gain = 0.355 ** self._hole_run
+            gain = 0.355 ** (self._hole_run - 1)
             reps = int(np.ceil(n / len(a)))
             dec = np.array([gain * (0.355 ** i) for i in range(reps)],
                            dtype=np.float32)
             out = np.concatenate([a * dec[i] for i in range(reps)])[:n]
-            self._hole_run += 1
             return out.astype(np.float32)
         except Exception:
             return None

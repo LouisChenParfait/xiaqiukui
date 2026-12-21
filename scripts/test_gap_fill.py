@@ -189,6 +189,56 @@ def test_assembler_limit():
     check("current 不超过 max_chars", len(asm.current) <= 20, len(asm.current))
 
 
+def test_bubble_text_only_grows():
+    print("== 气泡文本一轮之内只能追加，不能被整段替换 ==")
+    # v3.7 的 bug：max_sentences 溢出时把显示文本换成「最后 6 句拼起来」，
+    # 于是气泡文本中途被替换 -> 前端判定「不是上一片的延续」-> 打字机重开。
+    asm = UtteranceAssembler(max_chars=140, max_sentences=6)
+    prev = ""
+    replaced = 0
+    for i in range(12):
+        asm.feed("第%d句。" % i)
+        cur = asm.current
+        if prev and not cur.startswith(prev):
+            replaced += 1
+        prev = cur
+    check("12 句之后 current 是整轮原话", asm.current == "".join(
+        "第%d句。" % i for i in range(12)), repr(asm.current))
+    check("一轮之内没有一次被整段替换", replaced == 0, "%d 次" % replaced)
+    check("sentences 按上限收着（只留最后 6 句）",
+          len(asm.turn.sentences) == 6, len(asm.turn.sentences))
+    check("pending 仍然是「自上次断句以来那一小段」",
+          asm.pending == "", repr(asm.pending))
+
+
+def test_long_hole_is_counted():
+    print("== 句中长空洞要被记数（填洞治不了，只能让老大看见） ==")
+    p = AudioPlayer()
+    p.enabled = True
+    p.push(loud(), tag=8)          # 有声
+    for _ in range(6):            # 句中哑掉 6 帧
+        p.push(quiet(), tag=8)
+    p.push(loud(), tag=8)          # 又出声
+    st = p.depth_stats()
+    check("记到 1 段空洞", st["hole_runs"] == 1, st["hole_runs"])
+    check("记到 1 段句中长空洞（>3 帧）", st["long_holes"] == 1, st["long_holes"])
+    check("长空洞一共 6 帧", st["long_hole_frames"] == 6, st["long_hole_frames"])
+    check("还是只填了前 3 帧（多了就是嗡嗡）",
+          st["hole_frames_filled"] == 3, st["hole_frames_filled"])
+
+
+def test_lead_in_silence_is_not_long_hole():
+    print("== 起头的留白不算长空洞 ==")
+    p = AudioPlayer()
+    p.enabled = True
+    for _ in range(5):            # 一轮开头还没出声
+        p.push(quiet(), tag=9)
+    p.push(loud(), tag=9)
+    st = p.depth_stats()
+    check("起头留白不算句中长空洞", st["long_holes"] == 0, st["long_holes"])
+    check("但空洞段数照记", st["hole_runs"] == 1, st["hole_runs"])
+
+
 def main() -> int:
     test_gap_is_filled()
     test_first_filled_frame_is_seamless()
@@ -197,13 +247,17 @@ def main() -> int:
     test_turn_reset()
     test_assembler_current_is_whole_turn()
     test_assembler_limit()
+    test_bubble_text_only_grows()
+    test_long_hole_is_counted()
+    test_lead_in_silence_is_not_long_hole()
     print()
     if FAILURES:
         print("失败 %d 项：" % len(FAILURES))
         for f in FAILURES:
             print("  - " + f)
         return 1
-    print("全部通过：句中空洞被填上（不再一顿一顿），气泡显示整轮原话。")
+    print("全部通过：句中空洞被填上（不再一顿一顿），气泡显示整轮原话，"
+          "句中长空洞被记数。")
     return 0
 
 

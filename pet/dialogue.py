@@ -81,6 +81,9 @@ class DialogueConfig:
     collapse_frames: int = 2           # 句中连续静音多少帧算「空洞」（音没了字还在出）
     collapse_rms: float = 0.01         # 「有声音」的门槛（实测：>=0.01 是真语音，
                                         # <0.001 是纯静音，中间那一段是空洞）
+    long_hole_frames: int = 12         # 句中连续静音多少帧算「哑掉」（≈1.6s）。
+                                        # 哑这么久又接着出字 = 这一轮退化了：
+                                        # 整轮作废并换新会话（v3.7.1）
     howl_hold_frames: int = 8         # 声学看门狗：连续多少帧可疑才判定（8帧≈0.53s，0 = 关闭）
     howl_hf_ratio: float = 0.8        # 声学看门狗：高频(>4kHz)能量占比阈值
     howl_bandwidth_hz: float = 5.0    # 声学看门狗：谱峰 3dB 带宽上限（窄带确认）
@@ -220,10 +223,18 @@ class Dialogue:
         self.parrot_turns = 0          # 被判为「照抄提示词」的轮次（诊断用）
         self.recovery_rebuilds = 0     # 塌方后重建会话的次数（诊断用）
         self.collapse_hits = 0         # 句中碎块（音没了字还在出）的次数（诊断用）
+        self.long_hole_turns = 0       # 句中哑掉又接着出字的轮次（诊断用）
         self._collapse_pending = False  # 这一轮结束后要重建会话（碎块恢复）
         self._collapse_logged = False   # 这一轮已经报过碎块（别刷屏）
         self._collapse_last_recover = 0.0  # 上次因为碎块重建会话的时刻
         self._turn_silent_run = 0      # 本轮连续静音帧数（模型侧，诊断+判碎块用）
+        self._turn_silence_run = 0     # 同上，但不受碎块检测重置（碎块检测每 2 帧
+                                        # 就把 _turn_silent_run 清零），
+                                        # 用来判「这一轮哑了多久」
+        self._turn_silence_ended = 0   # 刚刚结束的那段静音有多长（帧）。
+                                        # 关键：出字的那一帧往往又带声音，
+                                        # _turn_silence_run 会在同一帧被清零，
+                                        # 所以要在清零之前把长度留在这里
         self._mute_reason = ""         # 这一轮为什么没出声（诊断用）
         self._last_recovery = 0.0      # 上一次塌方恢复的时刻（别连着重建）
         self._textonly_streak = 0       # 连续几轮被判「只吐字不出声」
@@ -817,6 +828,8 @@ class Dialogue:
                 self._turn_degenerate = False  # 新的一轮：上一轮的跑飞标记作废
                 self._turn_parrot = False      # 新的一轮：上一轮的「照抄」标记作废
                 self._turn_silent_run = 0      # 新的一轮：句中静音计数从头数
+                self._turn_silence_run = 0     # 新的一轮：哑掉计数也从头数
+                self._turn_silence_ended = 0   # 新的一轮：刚结束的那段静音也清零
                 self._mute_reason = ""         # 新的一轮：静音原因重新记
                 self._collapse_logged = False  # 新的一轮：碎块日志重新允许报
                 self._hold_sentences = []
@@ -913,8 +926,12 @@ class Dialogue:
         # 于是空洞检测每 8 帧就误报一次（真机日志「碎块 15」就是这么来的）。
         if self.speaking and model_level < self.cfg.collapse_rms:
             self._turn_silent_run += 1
+            self._turn_silence_run += 1
         else:
             self._turn_silent_run = 0
+            # 先把刚结束的那段静音长度留住，再清零
+            self._turn_silence_ended = self._turn_silence_run
+            self._turn_silence_run = 0
         if model_level > self._turn_peak_level:
             self._turn_peak_level = model_level
         try:
@@ -971,6 +988,31 @@ class Dialogue:
                 # 期间播放器被抽干 —— 那是更大的伤害。碎块只记数。
                 self._diag(f"句中空洞 {self.cfg.collapse_frames} 帧还接着出字："
                            f"音频头跟不上文字（记数用，不换会话）")
+        # --- 句中哑掉一大截又接着出字（v3.7.1）：这一轮已经退化了。
+        #     实测（v3.7.1 真机 4 轮逐帧）：退化轮里全是这种洞 —— 18~21 帧
+        #     （2.4~2.8 秒），前后两句各只有 2~6 个字，而且内容在复读自己
+        #     （「你说了什么话？」→「你说了。」→「说。」→「老大，你说你说了什么？」）。
+        #     听着就是老大说的「一顿一顿」。
+        #     正常轮次**没有**这种洞：说完整句就收尾，后面是轮末留白，
+        #     不会再有字冒出来。所以「哑了 ≥1.6 秒又接着出字」就是退化的判据。
+        #     保险：这一轮已经碎成 ≥2 段有声才动手（只说过一句的正常停顿不算）。
+        #     处理：整轮作废 + 换新会话（她在这个会话里已经复读了）。
+        #     v3.7.1 重新启用它：v3.7 禁掉是因为重建会话要重跑 prefill 约 10 秒
+        #     （当时显卡被老大的 27B llama-server 抢满），主循环被堵、播放器被抽干
+        #     —— 那次代价确实更大。显卡空出来后实测重建只要 ~150ms
+        #     （主循环耗时峰值 156ms），代价可以接受了。
+        _silence = max(self._turn_silence_ended, self._turn_silence_run)
+        if (allowed and text
+                and _silence >= self.cfg.long_hole_frames
+                and self._turn_bursts >= 2
+                and not self._turn_degenerate):
+            self.long_hole_turns += 1
+            self._cut_runaway(
+                "模型句中哑掉 %.1f 秒又接着出字" % (_silence * FRAME_SEC),
+                detail="连续静音 %d 帧、已经碎成 %d 段" % (
+                    _silence, self._turn_bursts),
+                tag="longhole")
+            return
         if text and allowed:
             for s in self.assembler.feed(text):
                 self._hold_sentences.append(s)
@@ -1634,6 +1676,7 @@ class Dialogue:
             "parrot_turns": self.parrot_turns,
             "recovery_rebuilds": self.recovery_rebuilds,
             "collapse_hits": self.collapse_hits,
+            "long_hole_turns": self.long_hole_turns,
             "voice_drifts": self.voice_drifts,
             "infer_ms": round(self.infer_ms, 1),
             "infer_avg": round(self.infer_avg, 1),
