@@ -159,6 +159,13 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-recent-facts", action="store_true",
                     help="关掉「事实化」的短期记忆（老大刚说的话改写成陈述句当事实卡）。"
                          "怀疑她复读就加这个")
+    ap.add_argument("--tts-voice", default="",
+                    help="换嗓子：TTS 引擎:音色id，比如 kokoro:zf_042。\n"
+                         "默认空 = 还是秋裤自己（Haru 音频头）的声音。\n"
+                         "Haru 继续当大脑（一直听、实时判断、被打断就让话），\n"
+                         "只是声音改由 TTS 念：模型自己排的「句中哑巴」就彻底没了。")
+    ap.add_argument("--tts-speed", type=float, default=1.0,
+                    help="TTS 语速（1.0 = 原速，1.1 稍快）")
     ap.add_argument("--port", type=int, default=8999, help="UI/SSE 端口")
     ap.add_argument("--agent-port", type=int, default=27420, help="HTTP MCP 端口")
     ap.add_argument("--no-agent", action="store_true", help="不启动 HTTP MCP server")
@@ -557,9 +564,38 @@ def main() -> int:
 
     player.target_depth = max(1, int(args.target_queue))
 
+    # ---- TTS 嗓子层（v3.8）：Haru 当大脑，TTS 当嗓子。
+    #     默认不开（还是她自己的声音）；开了之后模型照常跑、照常听、
+    #     照常被打断，只是声音由 TTS 念。
+    tts_voice = None
+    if args.tts_voice:
+        try:
+            from pet.tts import (TTSVoice, build_engine,
+                                  preload_tts_imports)
+            # 依赖必须在**主线程**导完：kokoro 依赖 transformers，
+            # 主线程随后加载 Haru 模型也要用 transformers；
+            # 两边同时导入（惰性模块）会撞成半初始化，报的是
+            # 「cannot import name 'AlbertModel'」（真机踩过）。
+            preload_tts_imports()
+            _engine = build_engine(args.tts_voice, speed=args.tts_speed)
+            # 引擎也在主线程加载：跟主线程后面的 CUDA 初始化错开，
+            # 免得两个线程同时碰 torch。
+            _engine.load()
+            tts_voice = TTSVoice(
+                _engine, player,
+                high_water=max(1, int(args.target_queue)),
+                on_diag=lambda m: print(f"[tts] {m}", flush=True))
+            tts_voice.start()
+            print(f"[main] 换嗓子：{args.tts_voice}（Haru 继续当大脑）",
+                  flush=True)
+        except Exception as exc:
+            print(f"[main] ⚠ 换嗓子失败（仍用秋裤自己的声音）：{exc}",
+                  flush=True)
+            tts_voice = None
+
     dialogue = Dialogue(
         backend, memory, player=player, config=cfg,
-        asr=asr_worker,
+        asr=asr_worker, tts=tts_voice,
         voice_id=spec.get("voice", ""), voice_path=args.reference or "",
         on_text=lambda t, k: emit(t, k),
         on_sentence=lambda s, k: emit(s, k),
@@ -568,6 +604,9 @@ def main() -> int:
         on_state=set_pet_state,
         on_diag=lambda msg: print(f"[turn] {msg}", flush=True),
     )
+    if tts_voice is not None:
+        # 嘴形跟着 TTS 真正在响的帧走（模型帧在 TTS 模式下不外放）
+        tts_voice._on_frame = dialogue._on_tts_frame
 
     # ---- 运行时换角色（选择器页面 POST /character）
     def apply_character(req: dict) -> dict:
@@ -898,6 +937,13 @@ def main() -> int:
                     gs = player.output_gap_stats(12.0)
                 except Exception:
                     gs = {"cuts": 0, "cut_s": 0.0, "voiced_s": 0.0}
+                ts_info = ""
+                if tts_voice is not None:
+                    _ts = tts_voice.stats()
+                    ts_info = (f" | TTS 句{_ts['sentences']} 帧{_ts['frames']} "
+                               f"待合{_ts['pending']} "
+                               f"首包{_ts['first_packet_ms']:.0f}ms "
+                               f"合成均{_ts['synth_avg']:.0f}ms")
                 print(f"[run] 循环 {st['loop_ms']:.0f}ms 推理 {st['infer_ms']:.0f}ms "
                       f"节拍等 {st['pace_wait']:.0f}ms 麦滞后 {st['mic_lag']:.0f}ms | "
                       f"队列 {st['queue']} (均 {dp['avg']:.1f} 深 {dp['min']}~{dp['max']}) | "
@@ -915,7 +961,7 @@ def main() -> int:
                       f"| 啸叫 {st['howl_triggers']} | 重建 {st['recovery_rebuilds']} "
                       f"| 记忆 {dialogue.asr_texts}条(丢回声{dialogue.asr_echo_drops}) 事实卡{len(memory.facts())} "
                       f"| 静音 {'开' if getattr(player, 'muted', False) else '关'} "
-                      f"| 本轮出声 {st['turn_audible']} | {st['phase']}",
+                      f"| 本轮出声 {st['turn_audible']}{ts_info} | {st['phase']}",
                       flush=True)
                 if info["frames"] >= 40 and info["voiced"] == 0:
                     print("[mic] ⚠ 一直没判出说话。加大 --mic-gain（比如 8），"

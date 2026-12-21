@@ -234,18 +234,27 @@ class UtteranceAssembler:
             self._turn.sentences = self._turn.sentences[-self.max_sentences:]
         return out
 
-    def finish(self) -> str:
-        """收尾：把缓冲里剩下的半句也交出来（如果有）。"""
+    def flush_partial(self) -> str:
+        """把缓冲里还没断句的那一段交出来（清空缓冲，**不**结束这一轮）。
+
+        TTS 嗓子层用：模型安静下来了（1 秒没动静），这一段大概就是个
+        完整的短句了，可以先念出去 —— 不然要等到整轮结束
+        （模型静音 3.3 秒）才开口，听感就是「她想了一会儿才说」。
+        """
         tail = self._buf.strip()
         self._buf = ""
         if not tail:
-            self._turn.ended_at = time.time()
             return ""
         tail = strip_leading_filler(tail)
         tail = trim_to_length(tail, self.max_chars)
         if tail and not self._is_duplicate(tail):
             self._remember(tail)
             self._turn.sentences.append(tail)
+        return tail
+
+    def finish(self) -> str:
+        """收尾：把缓冲里剩下的半句也交出来（如果有）。"""
+        tail = self.flush_partial()
         # 收尾后气泡显示本轮原话全文
         self._turn.text = self._raw[-self.max_chars:]
         self._turn.ended_at = time.time()

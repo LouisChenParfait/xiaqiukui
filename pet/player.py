@@ -492,6 +492,14 @@ class AudioPlayer:
         """当前待播放帧数。生产端用它做背压，避免缓冲空掉填静音。"""
         return self._q.qsize()
 
+    @property
+    def capacity(self) -> int:
+        """队列最多装几帧（TTS 嗓子层的背压用）。"""
+        try:
+            return int(self._q.maxsize)
+        except Exception:
+            return 0
+
     def depth_stats(self) -> dict:
         """队列深度统计（判断抖动缓冲有没有起作用）。"""
         avg = (self.depth_sum / self.depth_n) if self.depth_n else 0.0
@@ -505,8 +513,12 @@ class AudioPlayer:
                 "long_holes": self._long_holes,
                 "long_hole_frames": self._long_hole_frames}
 
-    def push(self, pcm, tag=None) -> None:
+    def push(self, pcm, tag=None, fill=True) -> None:
         """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。
+
+        fill=False：不做空洞填补（v3.8 的 TTS 嗓子层用）。
+        TTS 合成出来的音频天然带停顿（词与词之间），那是**正常的呼吸**，
+        不是模型音频头的病 —— 拿上一帧的余音去填，听起来就是「嗡嗡」。
 
         v3.7：顺带把模型吐出来的**句中空洞**填上。
         空洞 = 这一帧几乎没有声音（rms < 0.01）。
@@ -523,6 +535,12 @@ class AudioPlayer:
         队列从 6 掉到 1~3、欠载 40->937）。这里只改内容，不改帧数。
         """
         if not self.enabled or pcm is None:
+            return
+        if not fill:
+            # TTS 嗓子：原样推进，别碰空洞统计（词与词之间的停顿是正常的）
+            self._last_loud = None
+            self._hole_run = 0
+            self._push_now(pcm, tag)
             return
         lvl = self._level(pcm)
         if lvl < self._hole_rms:

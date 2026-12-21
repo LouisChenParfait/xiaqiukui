@@ -97,6 +97,9 @@ class DialogueConfig:
     echo_env: float = 0.45              # 回声包络相关阈值（实测纯回声中位 0.50）
     interrupt_fade: float = 0.4          # 被打断时淡出的秒数（不硬切）
     vad_threshold: float = 0.008        # 麦克风发声阈值（回声闸要用）
+    tts_flush_frames: int = 8           # TTS 嗓子：模型安静这么多帧（≈1.07s）
+                                         # 就把没收尾的那半句先念出去，
+                                         # 不然要等整轮结束（静音 3.3s）才开口
     speak_first: bool = False           # 默认**不**主动开口（见下面 start() 的说明）
     user_name: str = "老大"              # 它怎么称呼你
     seed: int = 42
@@ -117,13 +120,16 @@ class Dialogue:
     """
 
     def __init__(self, backend, memory=None, *, player=None, config=None,
-                 reference=None, asr=None, strategist=None,
+                 reference=None, asr=None, strategist=None, tts=None,
                  voice_id: str = "", voice_path: str = "",
                  on_text=None, on_sentence=None, on_speak=None, on_state=None,
                  on_diag=None):
         self.backend = backend
         self.memory = memory
         self.player = player
+        # TTS 嗓子层（v3.8）：Haru 继续当大脑（一直听、实时判断、被打断
+        # 就让话），只是**声音**改由 TTS 念。None = 还是她自己的声音。
+        self.tts = tts
         self.cfg = config or DialogueConfig()
         self.reference = reference
         # 军师（小 LLM）：后台给「下一轮往哪深聊」的抓手
@@ -430,6 +436,11 @@ class Dialogue:
 
     def stop(self) -> None:
         self._stop = True
+        self._tts_cancel(None)
+        try:
+            self.tts.stop()
+        except Exception:
+            pass
         try:
             self.backend.close()
         except Exception:
@@ -511,6 +522,8 @@ class Dialogue:
         self._hold_sentences = []
         self._hold_text = ""
         self._turn_parrot = False
+        # TTS 嗓子：换会话时，上一轮没念完的话作废
+        self._tts_cancel(self._turn_id)
 
     # ---------------------------------------------------------- 主循环
     def feed(self, pcm, voiced: bool, rms: float = 0.0, t: float | None = None):
@@ -907,7 +920,12 @@ class Dialogue:
                         detail="连续 %d 帧高频窄带" % self.cfg.howl_hold_frames,
                         tag="howl")
                     return
-            self.player.push(pcm, tag=self._turn_id)
+            if self.tts is None:
+                self.player.push(pcm, tag=self._turn_id)
+            else:
+                # TTS 嗓子：模型的音频**不外放**（句中哑巴就是从这儿来的）。
+                # 声音由 TTS 按句合成后推进来；模型侧的电平照旧留着做诊断。
+                pass
         # 模型侧：这一帧有没有字音（诊断用）
         # 这一轮处理了多少帧（跑飞判定 + 诊断用）
         self._turn_frames_count += 1
@@ -960,8 +978,9 @@ class Dialogue:
             self._turn_audible = True
             self._turn_speaker_audible = True
         # 每帧把真实音量推给桌宠：嘴型跟着声音走，而不是自顾自地闪
-        if allowed and self.speaking:
+        if allowed and self.speaking and self.tts is None:
             # 顺便把这一帧的字推过去：桌宠靠它挑嘴形
+            # （TTS 嗓子模式下嘴形跟着 TTS 真正在响的帧走，见 _on_tts_frame）
             _ph = str(getattr(frame, "text", "") or "")
             self._emit_speak("frame", level=level, phoneme=_ph)
 
@@ -1014,25 +1033,39 @@ class Dialogue:
                 tag="longhole")
             return
         if text and allowed:
-            for s in self.assembler.feed(text):
+            new_sentences = self.assembler.feed(text)
+            for s in new_sentences:
                 self._hold_sentences.append(s)
-            # 照抄提示词（背角色卡）：这一轮从现在起不要了。
-            # 判「照抄」用 pending（自上次断句以来的那一小段），
-            # 不用整轮原话：整轮长的话更容易跟角色卡撞上 6 个字而误判。
-            hit = self._looks_like_prompt_echo(self.assembler.pending)
-            if hit:
-                if not self._turn_parrot:
-                    self._turn_parrot = True
-                    self.parrot_turns += 1
-                    self._diag(f"这一轮在照抄提示词（命中「{hit}」），整轮作废")
-                    self._silence_played("照抄提示词的这一轮不外放")
-                    # 同跑飞：切断后不许她自己开新一轮，麦克风也冷静一下。
-                    self._allow_until = 0.0
-                    self._degenerate_until = (time.monotonic()
-                                              + self.cfg.degenerate_cooldown)
-                self._hold_sentences = []
-                self._hold_text = ""
-                return
+            if self.tts is not None:
+                # ---- TTS 嗓子模式 ------------------------------------
+                # 整句先过「照抄提示词」判据，通过了才交给 TTS 念。
+                # （老判据只看「自上次断句以来的那一小段」，TTS 模式下
+                #   那一小段已经被清空了，判不到背角色卡，所以这里按整句判。）
+                for s in new_sentences:
+                    if not self._tts_speak(s):
+                        break
+                if self._turn_parrot:
+                    self._hold_sentences = []
+                    self._hold_text = ""
+                    return
+            else:
+                # 照抄提示词（背角色卡）：这一轮从现在起不要了。
+                # 判「照抄」用 pending（自上次断句以来的那一小段），
+                # 不用整轮原话：整轮长的话更容易跟角色卡撞上 6 个字而误判。
+                hit = self._looks_like_prompt_echo(self.assembler.pending)
+                if hit:
+                    if not self._turn_parrot:
+                        self._turn_parrot = True
+                        self.parrot_turns += 1
+                        self._diag(f"这一轮在照抄提示词（命中「{hit}」），整轮作废")
+                        self._silence_played("照抄提示词的这一轮不外放")
+                        # 同跑飞：切断后不许她自己开新一轮，麦克风也冷静一下。
+                        self._allow_until = 0.0
+                        self._degenerate_until = (time.monotonic()
+                                                  + self.cfg.degenerate_cooldown)
+                    self._hold_sentences = []
+                    self._hold_text = ""
+                    return
             if self._turn_audible:
                 self._flush_held()          # 已经出声：文字实时上气泡
                 self._emit_text(self.assembler.current)
@@ -1093,6 +1126,13 @@ class Dialogue:
                        % (self._turn_text_chars, self._turn_text_frames))
             return
 
+        # --- TTS 嗓子：模型安静下来了，把没收尾的那半句先念出去。
+        #     不这么做，这半句要等到整轮结束（模型静音 3.3 秒）才开口，
+        #     听感就是「她想了一会儿才说」。
+        if (self.tts is not None and allowed and self.speaking
+                and self._silence_run >= self.cfg.tts_flush_frames):
+            self._tts_flush_partial()
+
         # --- 轮次结束：连续静音足够久（语音 token 层面，不是文字层面）
         #     v3.3 之前这里是 75 帧（10 秒）：Haru-4B 是纯 base model，
         #     自己说个没完，常常凑不满 10 秒真静音 -> 一轮永远不结束 ->
@@ -1100,7 +1140,14 @@ class Dialogue:
         #     现在 25 帧（3.3s）就让出话轮；再加一道硬闸：最长 30 秒必须收。
         if self.speaking:
             if self._silence_run >= self.cfg.turn_gap_frames:
-                self._end_turn(reason=f"静音 {self._silence_run} 帧")
+                if self.tts is not None and not self._tts_drained():
+                    # TTS 嗓子：等她这一轮的声音真的播完再收尾。
+                    # 不等就收的话：声音还挂在播放器队列里没播，
+                    # 下一轮开口就叠在上面；而且「这一轮没出声」的判据
+                    # 会把文字丢掉，声音却还在响。
+                    self._tts_flush_partial()
+                else:
+                    self._end_turn(reason=f"静音 {self._silence_run} 帧")
             elif (self.cfg.max_turn_seconds > 0 and self._turn_started
                   and now - self._turn_started > self.cfg.max_turn_seconds):
                 # 说满 30 秒 = 模型碎碎念停不下来，这个会话已经废了
@@ -1147,6 +1194,11 @@ class Dialogue:
           - 队列比目标浅 -> 推理跟不上或刚起播，马上产帧把深度补上。
         推理的抖动被缓冲吸收，播放端不断流。
         """
+        if self.tts is not None:
+            # TTS 嗓子：播放器队列里装的是 TTS 的帧，跟模型产帧速度
+            # 已经没关系了。模型是实时双工模型，产帧速度改由墙钟管。
+            self._pace_realtime()
+            return
         target = self._next_frame_at
         now = time.monotonic()
         if target is None:
@@ -1167,6 +1219,93 @@ class Dialogue:
             # 推理跟不上就别硬撑，重新对齐（宁可声音晚一点也不砍字）
             self._next_frame_at = now
 
+    def _pace_realtime(self) -> None:
+        """TTS 嗓子模式：按**墙钟**节拍产帧（每帧 133.3ms）。
+
+        原来节拍看的是播放器队列深度（推理抖动缓冲）。
+        换了 TTS 之后，播放器队列里装的是 TTS 的帧，模型的产帧速度
+        必须由墙钟管住 —— 快了就抢在 TTS 前面把话说完（声音越拖越落后
+        于文字），慢了就让 TTS 断句。
+        """
+        target = self._next_frame_at
+        now = time.monotonic()
+        if target is None:
+            target = now
+        wait = target - now
+        if wait > 0:
+            time.sleep(wait)
+            self.pace_wait_ms = wait * 1000.0
+            now = time.monotonic()
+        nxt = target + FRAME_SEC
+        self._next_frame_at = nxt if nxt > now else now
+
+    # ---------------------------------------------------------- TTS 嗓子
+    def _tts_speak(self, sentence: str) -> bool:
+        """把一句交给 TTS 嗓子念。
+
+        返回 False = 这句没念（照抄提示词，或者播放器静音）。
+
+        照抄提示词（背角色卡）的那一轮一个字都不许念出去：
+        老判据只看「自上次断句以来的那一小段」，TTS 模式下那一小段
+        已经被清空了，所以这里按**整句**判。
+        """
+        if self.tts is None:
+            return False
+        if getattr(self.player, "muted", False):
+            return False
+        hit = self._looks_like_prompt_echo(sentence)
+        if hit:
+            if not self._turn_parrot:
+                self._turn_parrot = True
+                self.parrot_turns += 1
+                self._diag(f"这一轮在照抄提示词（命中「{hit}」），整轮作废")
+                self._silence_played("照抄提示词的这一轮不外放")
+                # 同跑飞：切断后不许她自己开新一轮，麦克风也冷静一下。
+                self._allow_until = 0.0
+                self._degenerate_until = (time.monotonic()
+                                          + self.cfg.degenerate_cooldown)
+            return False
+        return bool(self.tts.speak(sentence, tag=self._turn_id))
+
+    def _tts_flush_partial(self) -> None:
+        """把这一轮还没断句的那半句交给 TTS 念。"""
+        if self.tts is None:
+            return
+        if not self.assembler.pending:
+            return
+        tail = self.assembler.flush_partial()
+        if not tail:
+            return
+        if self._turn_parrot or self._turn_degenerate:
+            return
+        if self._tts_speak(tail):
+            self._hold_sentences.append(tail)
+
+    def _tts_drained(self) -> bool:
+        """这一轮的声音是不是已经全部播完了。"""
+        if self.tts is None:
+            return True
+        try:
+            return bool(self.tts.drained(self._turn_id))
+        except Exception:
+            return True
+
+    def _tts_cancel(self, tag=None) -> None:
+        """作废还没播出去的声音。"""
+        if self.tts is None:
+            return
+        try:
+            self.tts.cancel(tag)
+        except Exception:
+            pass
+
+    def _on_tts_frame(self, level: float) -> None:
+        """TTS 推出来的一帧：嘴形跟着**真正在响的声音**走。"""
+        try:
+            self._emit_speak("frame", level=float(level), phoneme="")
+        except Exception:
+            pass
+
     # ---------------------------------------------------------- 收尾
     def _flush_held(self) -> None:
         """把攒着的整句放给气泡（这一轮已经出声，文字和声音一起出现）。"""
@@ -1183,6 +1322,8 @@ class Dialogue:
         声音已经排进 0.8 秒的抖动缓冲了，还会照播；麦克风再收回去，
         VAD 判成「老大在说话」，新一轮又跑飞——闭环就是这么转起来的。
         """
+        # TTS 嗓子：还没合成、还没播的句子一并作废
+        self._tts_cancel(self._turn_id)
         if self.player is None:
             return
         try:
@@ -1393,6 +1534,9 @@ class Dialogue:
             self._flush_held()          # 说过的字留在气泡里
         else:
             self._drop_held("还没出声就被打断")
+        # TTS 嗓子：这一轮没念出来的话统统作废（别让她的声音在
+        # 老大说完话之后又冒出来）
+        self._tts_cancel(self._turn_id)
         if self.player is not None:
             try:
                 self.player.fade_out(self.cfg.interrupt_fade)
