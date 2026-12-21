@@ -1,0 +1,8 @@
+{
+  "name": "qiuku",
+  "wav": "qiuku_ref.wav",
+  "text": "嗯…我听见了，你说的每一个字我都记着呢。",
+  "desc": "秋裤：淘气顽皮、大大咧咧、带点男孩子气的元气少女；VoxCPM2 Voice Design 捏的 B 版，取中间那句切片当参考音（裁到 4.02s = 100 token, pad 0，首包更快）",
+  "steps": 5,
+  "no_cfg": true
+}

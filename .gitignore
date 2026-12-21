@@ -35,7 +35,12 @@ assets/voice_backup.wav
 assets/voice_sapi_*.wav
 
 # 音色候选库（79 个 wav，80 MB+，本地生成，不进仓库）
-assets/voices/
+# 例外：秋裤的 CosyVoice 参考音随仓分发（B 版，新 clone 直接用 cosyvoice:qiuku）
+assets/voices/*
+!assets/voices/cosy/
+assets/voices/cosy/*
+!assets/voices/cosy/qiuku.json
+!assets/voices/cosy/qiuku_ref.wav
 
 # 本地运行产物
 logs/
