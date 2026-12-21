@@ -49,6 +49,11 @@ CHROME_FLAGS = [
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
     "--mute-audio",
+    # 默认背景透明：截图/推流才带 alpha。
+    # 光靠 CDP 的 Emulation.setDefaultBackgroundColorOverride 不够稳：
+    # 导航/重载会清掉，过一阵也会掉（老大真机报过「alpha 镂空抠像
+    # 没有了，成白背景了」）。这个浏览器级开关是底座，CDP 那道是补丁。
+    "--default-background-color=00000000",
 ]
 
 CHROME_CANDIDATES = [
