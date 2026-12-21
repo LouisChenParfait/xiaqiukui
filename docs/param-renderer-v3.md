@@ -151,7 +151,7 @@ mouth_w    = 1 + 0.24*P + 0.08*A
 
 ```powershell
 # 桌宠窗口直接用 v3
-.venv-clean\Scripts\python.exe desktop\pet_window.py --renderer layered
+.venv\Scripts\python.exe desktop\pet_window.py --renderer layered
 
 # 托盘菜单里三档循环切换：精灵表 -> 参数化 SDF(v2) -> 组件化分层(v3)
 ```
@@ -182,7 +182,7 @@ scripts/selftest_layered.py    自检（16 项）
 ## 8. 自检与性能
 
 ```powershell
-.venv-clean\Scripts\python.exe scripts\selftest_layered.py
+.venv\Scripts\python.exe scripts\selftest_layered.py
 ```
 
 16 项全通过。实测 **21~22 ms/帧 → 45~48 FPS**（340×450，含径向渐变）。

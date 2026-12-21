@@ -7,10 +7,11 @@ set "HF_HUB_OFFLINE=1"
 set "PYTHONIOENCODING=utf-8"
 set "PYTHONUNBUFFERED=1"
 set "PY=%~dp0..\.venv-clean\Scripts\python.exe"
+if not exist "%PY%" set "PY=%~dp0..\.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 rem ===== Haru-122B-A10B-Preview (GGUF / llama.cpp, RTX 4090 24GB) =====
 rem build the llama.cpp backend once (needs git + cmake + MSVC + a CUDA toolkit):
-rem   "%PY%" -m pip install -e D:\AI_TTS\Haru\vendor\Haru\haru_llama
+rem   "%PY%" -m pip install -e "%~dp0..\vendor\Haru\haru_llama"
 rem   "%PY%" scripts\fetch_cuda13_toolkit.py
 rem   scripts\build_122b_backend.bat
 rem local GGUF repo: models\Haru-122B-GGUF (IQ2_S-IQ4_XS + NVFP4)

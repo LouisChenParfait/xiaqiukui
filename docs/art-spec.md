@@ -102,5 +102,5 @@ blush.png（腮红）、zzz.png（打瞌睡）。
 ## 七、怎么给我
 
 - 直接在对话里发图（我能收到并处理）
-- 或放到 D:/WorkSpaces/MiniMax/Haru/art/ 目录，告诉我文件名
+- 或放到 <repo>/art/ 目录，告诉我文件名
 - 白底 PNG 最省事；带背景也行，我用 rembg 抠（u2net 模型本机已缓存，不用下载）

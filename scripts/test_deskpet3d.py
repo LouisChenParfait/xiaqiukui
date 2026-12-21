@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'desktop'))
 
 from ui_server import emit, emit_speak, serve          # noqa: E402
-from webgl_pet import ChromePet                        # noqa: E402
+from webgl_pet import ChromePet, WebGLPetRenderer       # noqa: E402
 
 # 端口可以换：真机后端常年占着 8999，测试要能跟它并存跑
 PORT = int(os.environ.get("HARU_TEST_PORT", "8999"))
@@ -72,6 +72,10 @@ def main() -> int:
     print("=" * 62)
     print("3D 桌宠 x 语音对话 集成测试")
     print("=" * 62)
+
+    print("[0] 渲染器接口自检")
+    check("WebGLPetRenderer 有 navigate（3D 页面 file:// -> http:// 要用）",
+          hasattr(WebGLPetRenderer, "navigate"))
 
     print("[0] 起 ui_server（真 SSE 服务）")
     try:

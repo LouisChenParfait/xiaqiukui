@@ -9,6 +9,7 @@
 2. 看军师给出什么「抓手」；
 3. 把抓手拼进秋裤的系统提示词，打印提示词尾巴 —— 就是她「看到」的东西。
 """
+import os
 import sys
 import time
 from pathlib import Path
@@ -17,10 +18,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from pet.card import build_system_prompt
+from pet.localpaths import find_local_brain_model
 from pet.mcp_protocol import MCPClient
 from pet.strategy import Strategist
 
-MODEL = r"D:\hf_models\MiniCPM5-1B"
+MODEL = find_local_brain_model()
 
 # 一段像样的对话：老大在讲他正在做的项目，而且有点具体的事
 TURNS = [

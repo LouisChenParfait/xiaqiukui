@@ -1,7 +1,6 @@
-# 虚拟环境（含本机绝对路径，绝不能进仓库）
+# 虚拟环境
 .venv/
-.venv-haru/
-.venv-clean/
+.venv-*/
 venv/
 env/
 
@@ -10,7 +9,7 @@ models/
 *.part
 *.safetensors
 
-# 官方仓库副本（由 setup 脚本拉取，不内嵌）
+# 官方仓库副本（setup 脚本拉取，不内嵌）
 vendor/
 
 # Python 缓存
@@ -28,11 +27,15 @@ Thumbs.db
 # 会话备忘（本地工作记录）
 .workbuddy/
 
-# 本机生成的参考音色：由 Windows SAPI 合成，含第三方语音，不随公开仓库分发。
-# clone 后运行 scripts/make_voice_reference.py（Windows）或自备 3~30s 中文语音。
-assets/voice.wav
+# 本机合成的其它参考音色（含第三方语音，不随仓库分发）。
+# 现役参考音 assets/voice.wav 是 Apache-2.0 的 Kokoro 合成音，干净，进仓库。
 assets/voice.flac
 assets/reference.wav
+assets/voice_backup.wav
+assets/voice_sapi_*.wav
+
+# 音色候选库（79 个 wav，80 MB+，本地生成，不进仓库）
+assets/voices/
 
 # 本地运行产物
 logs/
@@ -44,14 +47,12 @@ pet/memory.jsonl
 pet/memory_backup_*.jsonl
 pet/backups/
 
-# 本机合成的其他参考音色（同 voice.wav 的理由）
-assets/voice_backup.wav
-assets/voice_sapi_*.wav
-assets/voices/
-
-# 本地临时脚本
+# 一次性实验脚本
 _*.py
 
-# cmd 批处理解析出错时误创建的垃圾文件（回收站工具在本机一律拒删，手动清）
+# 但这些是正式文件，别被上面的规则误伤
+!pet/__init__.py
+
+# cmd 批处理解析出错时误创建的垃圾文件
 quit
 *退出并释放*

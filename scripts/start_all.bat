@@ -11,6 +11,7 @@ set "no_proxy=%NO_PROXY%"
 set "HF_HUB_OFFLINE=1"
 set "PYTHONIOENCODING=utf-8"
 set "PY=%~dp0..\.venv-clean\Scripts\python.exe"
+if not exist "%PY%" set "PY=%~dp0..\.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 if not exist "logs" mkdir "logs"
 
@@ -25,7 +26,7 @@ goto :wait_ready
 
 :launch_backend
 echo [start_all] Starting the backend window...
-start "Haru backend" cmd /k "%~dp0_start_backend.cmd %*"
+start "Haru backend" cmd /k "%~dp0start_backend.cmd %*"
 
 :wait_ready
 echo [start_all] Waiting for the backend to be ready (model load + warmup, up to 5 min)...

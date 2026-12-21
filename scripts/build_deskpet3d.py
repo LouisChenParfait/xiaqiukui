@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 把小柚 3D 桌宠提取进 Haru。
 #
-# 来源：D:\WorkSpaces\MiniMax\desktop-pet\小柚桌宠_精修版1\小柚桌宠_精修版\deskpet.html
+# 来源：作者本地的 3D 桌宠单文件（不在本仓库里），用命令行参数传进来。
 # 单文件 three.js 3D 桌宠，角色是程序化建模（character.js 里现搭），
 # 没有独立贴图资源，所以「提取」= 把整个单文件搬过来 + 注入 Haru 桥接层。
 #
@@ -12,7 +12,7 @@
 #    SSE（/events 台词、/speak 嘴型）转成这个 3D 角色的情绪和口型。
 #
 # 用法：
-#     python scripts/build_deskpet3d.py
+#     python scripts/build_deskpet3d.py <源 deskpet.html 路径>
 #
 # 桥接层是独立文件（ui/deskpet3d/haru-bridge.js），不进这个脚本：
 # 改桥接逻辑不用重新提取。
@@ -23,8 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = Path(r'D:\WorkSpaces\MiniMax\desktop-pet\小柚桌宠_精修版1'
-      r'\小柚桌宠_精修版\deskpet.html')
+SRC = None   # 由命令行参数给出，见 main()
 DST_DIR = ROOT / 'ui' / 'deskpet3d'
 DST = DST_DIR / 'deskpet3d.html'
 
@@ -32,10 +31,13 @@ Q = chr(34)
 
 
 def main() -> int:
-    if not SRC.is_file():
-        print('找不到源文件：%s' % SRC, file=sys.stderr)
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if src is None or not src.is_file():
+        print('用法: python scripts/build_deskpet3d.py <源 deskpet.html 路径>', file=sys.stderr)
+        print('   源文件是作者本地的 3D 桌宠单文件，不在仓库里。', file=sys.stderr)
+        print('   仓库里的 ui/deskpet3d/deskpet3d.html 已经是提取好的成品。', file=sys.stderr)
         return 1
-    text = SRC.read_bytes().decode('utf-8')
+    text = src.read_bytes().decode('utf-8')
     raw_len = len(text)
 
     # --- 1. 开场白改成可控 ---

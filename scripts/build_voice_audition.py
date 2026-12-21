@@ -9,7 +9,7 @@ import numpy as np
 import soundfile as sf
 import librosa
 
-ROOT = r'D:\WorkSpaces\MiniMax\Haru'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KDIR = os.path.join(ROOT, 'assets', 'voices', 'kokoro')
 
 

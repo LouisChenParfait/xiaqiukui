@@ -70,4 +70,4 @@ desktop/pet_window.py 的 Renderer 加了 sprite 模式（有 meta.json 就用�
 
     1. 重新生成角色设定图（art/requests/character.json）
     2. 用它当参考重新生成四套精灵表（art/requests/sheets.json）
-    3. .venv-clean\Scripts\python.exe scripts\build_pixelkid.py
+    3. .venv\Scripts\python.exe scripts\build_pixelkid.py

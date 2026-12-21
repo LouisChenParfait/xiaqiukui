@@ -11,10 +11,10 @@
 | `IQ2_S-IQ4_XS` 量化（48.5GB） | ✅ | `models\Haru-122B(IQ2_S + IQ4_XS)` |
 | `NVFP4` 量化（72.3GB） | ✅ | `models\Haru-122B(NVFP4)` |
 | GGUF 仓库共用文件 | ✅ | `models\Haru-122B-GGUF\`（config/tokenizer/codec） |
-| `haru_llama` Python 包 | ✅ | pip editable 装自 `D:\AI_TTS\Haru\vendor\Haru\haru_llama` |
+| `haru_llama` Python 包 | ✅ | pip editable 装自 `<repo>\vendor\Haru\haru_llama` |
 | llama.cpp 后端（CUDA） | ✅ | `models\.haru_llama\libharu_llama.so`（65MB） |
 | 本地 CUDA 13.4 工具链 | ✅ | `models\.haru_llama\cuda13\`（不装系统） |
-| MSVC / CMake / Ninja | ✅ | VS 生成工具 2026 + `.venv-clean\Scripts\cmake.exe` + `tools\ninja` |
+| MSVC / CMake / Ninja | ✅ | VS 生成工具 2026 + `.venv\Scripts\cmake.exe` + `tools\ninja` |
 
 ## 二、跑起来
 
@@ -33,17 +33,17 @@ Get-Content logs\haru-122b.err.log -Tail 10             # llama.cpp 的噪音
 等价于：
 
 ```powershell
-.venv-clean\Scripts\python.exe main.py --backend llama `
+.venv\Scripts\python.exe main.py --backend llama `
     --llama-quant IQ2_S-IQ4_XS `
-    --gguf D:\WorkSpaces\MiniMax\Haru\models\Haru-122B-GGUF `
+    --gguf <repo>\models\Haru-122B-GGUF `
     --reference assets\voice.wav
 ```
 
 只验证模型本身（不说话，只看它能不能加载 + 前向）：
 
 ```powershell
-.venv-clean\Scripts\python.exe scripts\verify_122b.py       # 加载 + 一次前向
-.venv-clean\Scripts\python.exe scripts\verify_122b_talk.py  # 真的说一句中文
+.venv\Scripts\python.exe scripts\verify_122b.py       # 加载 + 一次前向
+.venv\Scripts\python.exe scripts\verify_122b_talk.py  # 真的说一句中文
 ```
 
 ## 三、目录为什么这么摆
@@ -79,7 +79,7 @@ models\Haru-122B-GGUF\NVFP4         ──junction──►  models\Haru-122B(NV
 放在 `models\.haru_llama\cuda13\`：
 
 ```powershell
-.venv-clean\Scripts\python.exe scripts\fetch_cuda13_toolkit.py
+.venv\Scripts\python.exe scripts\fetch_cuda13_toolkit.py
 ```
 
 它下载并合并这些组件（官方 redistrib，共约 500MB）：
@@ -118,7 +118,7 @@ git -C models\.haru_llama\llama.cpp remote set-url origin https://github.com/ggm
 
 ## 六、Windows 上改了五处（上游只验证过 Linux/macOS）
 
-在 `D:\AI_TTS\Haru\vendor\Haru\haru_llama`：
+在 `<repo>\vendor\Haru\haru_llama`：
 
 1. `csrc/CMakeLists.txt`：Windows 上共享库默认叫 `haru_llama.dll`，
    而 `build.py` / `engine.py` 都找 `libharu_llama.so` → 加了
@@ -204,7 +204,7 @@ llama.cpp 这条路**每帧要读 8 个专家**，吃 CPU 核心和内存带宽�
 自己触发一句台词（不用等人说话）：
 
 ```powershell
-.venv-clean\Scripts\python.exe scripts\mcp_say.py "今天天气不错呢"
+.venv\Scripts\python.exe scripts\mcp_say.py "今天天气不错呢"
 ```
 
 ## 十、测试桌宠前先关掉别的 llama 服务（重要）
@@ -215,7 +215,7 @@ llama.cpp 这条路**每帧要读 8 个专家**，吃 CPU 核心和内存带宽�
 llama-server --alias Hy-MT3-30B-A3B-Q8 -ngl 999 -c 16384 --port 8090
 ```
 
-（`D:\llama.cpp\启动llama-翻译（混元MT3）.bat`，混元 MT3 翻译服务）
+（`<llama.cpp dir>\启动llama-翻译（混元MT3）.bat`，混元 MT3 翻译服务）
 它自己占 **31GB 内存**，还 `-ngl 999` 把能上卡的层全搬上卡。
 
 和 122B 同时跑的结果：

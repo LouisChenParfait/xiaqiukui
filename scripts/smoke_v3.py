@@ -33,7 +33,7 @@ def main() -> int:
                            reference_path=str(ref) if ref.exists() else None,
                            seed=42)
     import tempfile
-memory = MemoryStore(Path(tempfile.gettempdir()) / "haru_smoke_memory.jsonl")
+    memory = MemoryStore(Path(tempfile.gettempdir()) / "haru_smoke_memory.jsonl")
     sentences = []
     texts = []
     d = Dialogue(backend, memory,

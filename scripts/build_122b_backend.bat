@@ -4,6 +4,7 @@ rem Needs: MSVC (vcvars64), CUDA toolkit, cmake and ninja. Nothing is installed 
 setlocal
 set "ROOT=%~dp0.."
 set "VENV=%ROOT%\.venv-clean"
+if not exist "%VENV%" set "VENV=%ROOT%\.venv"
 set "HH=%ROOT%\models\.haru_llama"
 set "NINJA=%ROOT%\tools\ninja"
 set "CT=%ROOT%\models\.haru_llama\cuda13"
@@ -12,8 +13,10 @@ if not exist "%CT%\bin\nvcc.exe" (
   exit /b 1
 )
 
-set "VCVARS=E:\Visual Studio\VC\Auxiliary\Build\vcvars64.bat"
-if not exist "%VCVARS%" set "VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+rem locate vcvars64.bat under the usual Visual Studio install roots
+set "VCVARS="
+for /f "delims=" %%F in ('dir /b /s "%ProgramFiles%\Microsoft Visual Studio\vcvars64.bat" 2^>nul') do if not defined VCVARS set "VCVARS=%%F"
+if not defined VCVARS for /f "delims=" %%F in ('dir /b /s "%ProgramFiles(x86)%\Microsoft Visual Studio\vcvars64.bat" 2^>nul') do if not defined VCVARS set "VCVARS=%%F"
 if not exist "%VCVARS%" (
   echo [build] ERROR: vcvars64.bat not found. Install Visual Studio Build Tools with the C++ workload.
   exit /b 1

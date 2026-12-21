@@ -212,7 +212,7 @@ pet_talking.png      # 说话用嘴部叠加层，或单独帧
 
 老大又发一张蜡笔质感插画：黑发女孩托腮、头顶白色小幽灵、白衬衫 + 紫格背带裙；纸纹米色背景，不是纯白。
 
-- **抠图方案升级**：纸纹背景用原白底 flood fill 搞不定。装了 `rembg`（阿里云源），复用本机已缓存的 `C:/Users/Administrator/.u2net/u2net.onnx`（168 MB，无需下载）；输出 `ui/assets/girl/idle.png`（1024×1024 RGBA）。效果检查：背景干净去掉、发丝半透明保留、小幽灵完整。
+- **抠图方案升级**：纸纹背景用原白底 flood fill 搞不定。装了 `rembg`（阿里云源），复用本机已缓存的 `~/.u2net/u2net.onnx`（168 MB，无需下载）；输出 `ui/assets/girl/idle.png`（1024×1024 RGBA）。效果检查：背景干净去掉、发丝半透明保留、小幽灵完整。
 - **分层**：`ui/assets/girl/features.json`（只有双眼 + 小嘴，刘海遮住眉毛），`make_face_layers.py` 输出 `ui/assets/girl/layers/`。复原合成检查无缝。
 - **页面** `ui/pet-girl.html`：自动眨眼、说话嘴动、眯眼/大小眼/惊喜/wink/闭眼等情绪，沿用 8999 SSE。所有资源 200 验证通过；rembg 安装后 torch/CUDA/Haru 导入仍正常。
 - **现七套页面**。这张是不同角色，待老大确认是否纳入候选。

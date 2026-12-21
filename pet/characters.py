@@ -52,8 +52,9 @@ DEFAULT_SPRITE = "pixelkid"
 VOICES: dict[str, dict] = {
     "kokoro_loli": {
         "name": "少女音（Kokoro 开源）",
+        "local_only": True,
         "path": "assets/voices/kokoro/zf_092.wav",
-        "desc": "Kokoro-82M-v1.1-zh，Apache-2.0，中文语料无偿授权，基频约 347Hz",
+        "desc": "Kokoro-82M-v1.1-zh，Apache-2.0，中文语料无偿授权，基频约 347Hz（候选库里的音色，需先跑 scripts/make_voice_candidates.py 生成）",
     },
     "huihui": {
         "name": "现役少女音",
@@ -62,28 +63,33 @@ VOICES: dict[str, dict] = {
     },
     "xiaoyi": {
         "name": "甜美女声",
+        "local_only": True,
         "path": "assets/voices/zh-CN-XiaoyiNeural.wav",
-        "desc": "微软晓伊，亮一点、活泼一点",
+        "desc": "微软晓伊，亮一点、活泼一点（微软 Edge TTS，需本地生成，不随仓库分发）",
     },
     "xiaoxiao": {
         "name": "自然女声",
+        "local_only": True,
         "path": "assets/voices/zh-CN-XiaoxiaoNeural.wav",
-        "desc": "微软晓晓，最平稳，适合长时间挂着",
+        "desc": "微软晓晓，最平稳，适合长时间挂着（微软 Edge TTS，需本地生成，不随仓库分发）",
     },
     "yunjian": {
         "name": "磁性男声",
+        "local_only": True,
         "path": "assets/voices/zh-CN-YunjianNeural.wav",
-        "desc": "微软云健，播音腔",
+        "desc": "微软云健，播音腔（微软 Edge TTS，需本地生成，不随仓库分发）",
     },
     "yunxi": {
         "name": "清亮男声",
+        "local_only": True,
         "path": "assets/voices/zh-CN-YunxiNeural.wav",
-        "desc": "微软云希，年轻、爱讲道理",
+        "desc": "微软云希，年轻、爱讲道理（微软 Edge TTS，需本地生成，不随仓库分发）",
     },
     "yunxia": {
         "name": "少年音",
+        "local_only": True,
         "path": "assets/voices/zh-CN-YunxiaNeural.wav",
-        "desc": "微软云夏，语速偏快",
+        "desc": "微软云夏，语速偏快（微软 Edge TTS，需本地生成，不随仓库分发）",
     },
 }
 
@@ -206,6 +212,7 @@ def catalog(current: dict | None = None) -> dict:
         "voices": [
             {"id": k, "name": v["name"], "desc": v["desc"],
              "path": v["path"],
+             "local_only": v.get("local_only", False),
              "ready": (ROOT / v["path"]).exists()}
             for k, v in VOICES.items()
         ],

@@ -149,7 +149,7 @@ def main() -> int:
         check(float(b.get("fs", 99)) < 13, "字号自动降了（%spx）" % b.get("fs"))
         check(b.get("w", 0) >= 150,
               "气泡用满了宽度（%s >= 150，不是细长条）" % b.get("w"))
-        print("  截图: %s" % shot(pet, "D:/WorkSpaces/MiniMax/Haru/logs/bubble_long.png"))
+        print("  截图: %s" % shot(pet, str(ROOT / "logs" / "bubble_long.png")))
 
         print("[4] 超长（900 字，模拟模型跑飞）：必须截断，高度仍然受限")
         huge = ("秋裤长说了一句话，秋裤长就说了一句话。" * 60)
@@ -160,7 +160,7 @@ def main() -> int:
         check(b.get("h", 999) <= MAX_H, "高度仍然在上限内（%s <= %d）" % (b.get("h"), MAX_H))
         check((b.get("txt") or "").endswith("…"), "超长的被截断并加了「…」")
         check(len(b.get("txt") or "") < len(huge), "没有整段塞进去")
-        print("  截图: %s" % shot(pet, "D:/WorkSpaces/MiniMax/Haru/logs/bubble_huge.png"))
+        print("  截图: %s" % shot(pet, str(ROOT / "logs" / "bubble_huge.png")))
 
         print("[5] 源码里的护栏在位")
         bridge = (ROOT / "ui" / "deskpet3d" / "haru-bridge.js").read_text(encoding="utf-8")

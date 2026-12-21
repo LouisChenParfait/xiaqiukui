@@ -7,7 +7,7 @@
   3. Brain 的 mcp_direct 模式（本地模型台词原样用，不套模板）
   4. MCPClient 的 UTF-8 解码修复（中文 server 必须能通）
 
-带真模型的部分（--with-model，需要 D:\\hf_models\\MiniCPM5-1B）：
+带真模型的部分（--with-model，需要本地小模型目录，默认找 models/MiniCPM5-1B）：
   5. 真模型出话：中文、短句、不为空
 
 用法：
@@ -28,6 +28,8 @@ if str(ROOT) not in sys.path:
 
 from pet.brain import Brain, _extract_line          # noqa: E402
 from pet.events import Event                        # noqa: E402
+
+from pet.localpaths import find_local_brain_model   # noqa: E402
 from pet.local_brain_server import (                # noqa: E402
     LocalBrainServer, clean_line, PERSONA_PROMPT,
 )
@@ -50,7 +52,7 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 def test_protocol() -> None:
     print("[1] MCP 协议闭环")
-    srv = LocalBrainServer(r"D:\hf_models\MiniCPM5-1B", device="cpu")
+    srv = LocalBrainServer(find_local_brain_model(), device="cpu")
 
     init = srv.handle("initialize", {})
     check("initialize 返回协议版本", init.get("protocolVersion") == "2024-11-05", str(init))
@@ -193,7 +195,7 @@ def test_utf8_client() -> None:
 
 def test_real_model() -> None:
     print("[7] 真模型出话")
-    model_dir = Path(r"D:\hf_models\MiniCPM5-1B")
+    model_dir = Path(find_local_brain_model())
     if not model_dir.is_dir():
         print("  skip 模型目录不存在：%s" % model_dir)
         return

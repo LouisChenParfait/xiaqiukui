@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 import librosa
 
-ROOT = r'D:\WorkSpaces\MiniMax\Haru'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KDIR = os.path.join(ROOT, 'assets', 'voices', 'kokoro')
 SEMIS = [2, 3, 4]
 TOP = ['zf_073', 'zf_067', 'zf_074', 'zf_084', 'zf_092', 'zf_085', 'zf_038', 'zf_077']

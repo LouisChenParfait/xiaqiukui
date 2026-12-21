@@ -206,7 +206,7 @@ def test_factify():
     blk = ms.facts_block()
     check("短期事实进了事实卡", "北京" in blk, blk)
     check("事实卡是陈述句，不带引号", '"' not in blk and "「" not in blk, blk)
-    # TTL 这条要有确定���：0.0001s 的窗口太窄，时钟分辨率下会时灵时不灵。
+    # TTL 这条要有确定性：0.0001s 的窗口太窄，时钟分辨率下会时灵时不灵。
     time.sleep(0.02)
     check("超时的短期事实会被丢掉", ms.gists(max_age=0.005) == [],
           ms.gists(max_age=0.005))
@@ -827,7 +827,11 @@ def test_characters():
           list(cat))
     check("每个形象都切好帧了", all(s["ready"] for s in cat["sprites"]),
           cat["sprites"])
-    check("每个音色文件都在", all(v["ready"] for v in cat["voices"]),
+    check("随仓库分发的音色都在",
+          all(v["ready"] for v in cat["voices"] if not v.get("local_only")),
+          cat["voices"])
+    check("现役参考音在位",
+          any(v["id"] == "huihui" and v["ready"] for v in cat["voices"]),
           cat["voices"])
     p = voice_path("huihui")
     check("音色能解析成文件", bool(p) and Path(p).exists(), p)

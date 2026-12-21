@@ -6,7 +6,7 @@ r"""等后端就绪：轮询 /status，成功退出码 0，超时或后端中途
 
     python scripts\wait_backend.py [port] [timeout_seconds] [--log-file PATH] [--dead-marker TEXT]
 
---dead-marker：日志里出现这段文字就说明后端进程已经退了（_start_backend.cmd
+--dead-marker：日志里出现这段文字就说明后端进程已经退了（start_backend.cmd
 在 python 退出后补的那行），立刻放弃等待，别让老大干等五分钟。
 """
 

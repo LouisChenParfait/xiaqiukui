@@ -113,7 +113,7 @@ function paint(){
     return "<div class=\"item" + (x.id===pick.voice?" on":"") + (x.ready?"":" off") +
       "\" data-v=\"" + esc(x.id) + "\">" +
       "<div class=\"t\">" + esc(x.name) + "</div>" +
-      "<div class=\"d\">" + esc(x.desc) + (x.ready?"":"（文件缺失）") + "</div></div>";
+      "<div class=\"d\">" + esc(x.desc) + (x.ready?"":"（" + (x.local_only?"不随仓库分发，需本地生成":"文件缺失") + "）") + "</div></div>";
   }).join("");
   el("cardPresets").style.display = c.characters.length > 1 ? "" : "none";
   el("cardSprites").style.display = c.sprites.length > 1 ? "" : "none";

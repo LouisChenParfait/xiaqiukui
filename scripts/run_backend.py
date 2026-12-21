@@ -4,7 +4,7 @@
 为什么要有这个（两个坑都是真机踩出来的）
 --------------------------------------------------
 1. **cmd 批处理里写中文会被 cmd 当命令执行**。
-   之前的 _start_backend.cmd 里有这么一句
+   之前的 start_backend.cmd 里有这么一句
        echo [backend] 加载模型 + 开场预热，可能要一两分钟，别急着关窗口。
    cmd 读 UTF-8 批处理时按字节记位置、按字符解码，中文一多就对不上，
    于是把半句话当命令跑，报
@@ -33,7 +33,23 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_PY = ROOT / ".venv-clean" / "Scripts" / "python.exe"
+
+
+def _default_python() -> str:
+    """找一个能用的解释器：先 .venv-clean，再 .venv，都没有就用当前这个。
+
+    老大机器上 .venv 是空的（3.13，没装依赖），.venv-clean 才是全套；
+    新克隆的机器只有 .venv（setup.py 建的），所以两个都要看。
+    """
+    for name in (".venv-clean", ".venv"):
+        for parts in (("Scripts", "python.exe"), ("bin", "python")):
+            p = ROOT / name / parts[0] / parts[1]
+            if p.is_file():
+                return str(p)
+    return sys.executable
+
+
+DEFAULT_PY = _default_python()
 
 BANNER = [
     "=" * 60,

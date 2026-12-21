@@ -14,7 +14,8 @@ import traceback
 
 REPO = 'hexgrad/Kokoro-82M-v1.1-zh'
 SAMPLE_RATE = 24000
-OUT_DIR = r'D:\WorkSpaces\MiniMax\Haru\assets\voices\kokoro'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT_DIR = os.path.join(ROOT, 'assets', 'voices', 'kokoro')
 
 TEXT = [
     '\u8001\u5927\uff0c\u4f60\u56de\u6765\u5566\uff01\u6211\u5728\u7a97\u8fb9\u7b49\u4e86\u4f60\u4e00\u6574\u4e2a\u4e0b\u5348\uff0c\u7a97\u5916\u7684\u4e91\u90fd\u53d8\u6210\u6a58\u8272\u4e86\u3002',

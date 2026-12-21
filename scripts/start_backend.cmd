@@ -10,6 +10,7 @@ set "no_proxy=%NO_PROXY%"
 set "HF_HUB_OFFLINE=1"
 set "PYTHONIOENCODING=utf-8"
 set "PY=%~dp0..\.venv-clean\Scripts\python.exe"
+if not exist "%PY%" set "PY=%~dp0..\.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 if not exist "logs" mkdir "logs"
 rem keep the previous log aside: wait_backend.py watches for the exit marker

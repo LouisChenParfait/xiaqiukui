@@ -9,8 +9,8 @@
 新增 `scripts/probe_tokens.py`：把 Haru-4B 的每一帧都记下来——token 是不是
 PAD/EOP、这一帧的文本、这一帧音频的 RMS 和峰值，写进 CSV。
 
-    .venv-clean\Scripts\python.exe scripts\probe_tokens.py --seconds 45
-    .venv-clean\Scripts\python.exe scripts\probe_tokens.py --seconds 40 \
+    .venv\Scripts\python.exe scripts\probe_tokens.py --seconds 45
+    .venv\Scripts\python.exe scripts\probe_tokens.py --seconds 40 \
         --user-voice assets\voice.wav --user-delay 1.5 --user-seconds 3
 
 ## 关键发现一：pad token 不代表静音

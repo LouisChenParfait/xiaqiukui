@@ -40,7 +40,7 @@ def set_shutdown_target(fn) -> None:
 _stop = threading.Event()
 set_shutdown_target(_stop.set)
 ...
-while not _stop.is_set():   # 原来�� while True:
+while not _stop.is_set():   # 原来是 while True:
 ```
 
 `/shutdown` → `_stop` 置位 → 主循环下一轮（最多 0.5s，麦克风 read 的超时）退出 →
@@ -80,7 +80,7 @@ while not _stop.is_set():   # 原来�� while True:
 窗口已经关掉了、后端还在跑的时候，用命令行：
 
 ```powershell
-& 'D:\WorkSpaces\MiniMax\Haru\.venv-clean\Scripts\python.exe' 'D:\WorkSpaces\MiniMax\Haru\scripts\stop_backend.py'
+& '<repo>\.venv\Scripts\python.exe' '<repo>\scripts\stop_backend.py'
 ```
 
 ## 实测

@@ -14,7 +14,7 @@
 ```powershell
 # 事件台词改由本地模型出（默认是 --brain rule 固定模板池）
 python main.py --brain local `
-    --local-brain-model D:\hf_models\MiniCPM5-1B `
+    --local-brain-model models\MiniCPM5-1B `
     --local-brain-device auto
 ```
 
@@ -105,7 +105,7 @@ hidden 空间上（`Haru-4B/config.json` 里 `lm.hidden_size=2560` 与 `head.hid
 ## 权重
 
 ```
-D:\hf_models\MiniCPM5-1B\
+models\MiniCPM5-1B\
   config.json                    726 B
   generation_config.json         213 B
   tokenizer.json              9.89 MB

@@ -29,7 +29,7 @@ user32.EnumDisplayMonitors(None, None, PROC(cb), 0)
 try:
     from PIL import ImageGrab
     im = ImageGrab.grab(all_screens=True, include_layered_windows=True)
-    out = Path(r"D:\WorkSpaces\MiniMax\Haru\logs\full_desktop.png")
+    out = Path(__file__).resolve().parent.parent / "logs" / "full_desktop.png"
     out.parent.mkdir(exist_ok=True)
     im.save(out)
     print("full screenshot %s size=%s" % (out, im.size))

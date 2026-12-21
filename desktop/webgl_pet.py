@@ -417,6 +417,18 @@ class WebGLPetRenderer:
         '''3D 形象不依赖精灵表，换形象请求直接忽略。'''
         return False
 
+    def navigate(self, url: str) -> bool:
+        '''把 3D 页面从 file:// 切回 http://（台词/气泡/嘴型靠它）。
+
+        桌宠壳比后端先起来时，页面只能先走 file://；后端就绪后靠这里
+        跳一次。内层 ChromePet 才有 CDP，渲染器这边只做转发。
+        '''
+        try:
+            return self.pet.navigate(url)
+        except Exception as exc:
+            self.error = '跳转失败：%s' % exc
+            return False
+
     def evaluate_async(self, js: str) -> None:
         # 异步在页面里执行 JS（眼神追鼠标用）：发了就不等，主循环不卡。
         # 内层 ChromePet 才有 CDP，渲染器这边只做转发。

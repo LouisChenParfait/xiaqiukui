@@ -58,6 +58,8 @@ from pet.agent_bridge import AgentBridge, AgentEvent      # noqa: E402
 from pet.backend import build_backend, describe_backends   # noqa: E402
 from pet.dialogue import Dialogue, DialogueConfig          # noqa: E402
 from pet.strategy import Strategist                      # noqa: E402
+
+from pet.localpaths import find_local_brain_model           # noqa: E402
 from pet.mcp_protocol import MCPClient                  # noqa: E402
 from pet.memory import MemoryStore                         # noqa: E402
 
@@ -174,7 +176,7 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="把 stdout/stderr 双写进这个文件（崩溃留证据）。"
                          "顺便开 faulthandler：SIGABRT/SIGSEGV 这类 C 层"
                          "崩溃也会写进去，不用对着空白窗口猜。")
-    ap.add_argument("--local-brain-model", default=r"D:\hf_models\MiniCPM5-1B",
+    ap.add_argument("--local-brain-model", default=find_local_brain_model(),
                     help="本地模型目录（--brain local）")
     ap.add_argument("--local-brain-device", default="auto",
                     choices=["auto", "cpu", "cuda"],
