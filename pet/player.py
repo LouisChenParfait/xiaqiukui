@@ -115,7 +115,8 @@ class AudioPlayer:
         self._thread: threading.Thread | None = None
         self._stream = None
         self.enabled = False
-        self.underruns = 0  # 播放中没音频可放、被迫填静音的次数（断续指标）
+        self.underruns = 0      # 播放中没音频可放的**每一次**回调（断续指标）
+        self.underrun_events = 0  # 从「有帧」到「空」的跳变次数（诊断用）
         self.drops = 0      # 缓冲满导致丢帧的次数（正常应为 0）
         self.muted = False   # 静音开关（托盘菜单 → /mute 端点）
         self.depth_min = 0  # 队列深度统计
@@ -135,6 +136,7 @@ class AudioPlayer:
         self._gain_step = 0.0   # >0 表示每帧向目标靠近这么多
         # 真正播出去的波形（带时刻），回声检测要拿它当参考
         self._played: deque[tuple[float, object]] = deque(maxlen=96)
+        self._hole_fade = 0.0        # 断流之后下一帧做 8ms 淡入（别咔一声）
         self._out_rate = SAMPLE_RATE      # 输出设备实际采样率（不等于 24k 时要重采样）
         self._out_channels = 1
         self._rs_buf = None               # 重采样跨帧缓冲
@@ -374,10 +376,24 @@ class AudioPlayer:
         except queue.Empty:
             # 队列空了：起播前是「预热」，播过之后才是真的断流
             if self._playing:
-                self.underruns += 1
+                self.underrun_events += 1
+            # **每一次**空回调都算一次欠载。以前只在「有帧 -> 空」的跳变
+            # 处加一，连续空转被吞掉：一口气断 85 次只记 1 次 ——
+            # 「断续」指标失明就是这么来的。
+            self.underruns += 1
             self._playing = False
             outdata[:] = 0.0
             self.played_out_rms = 0.0
+            # 把这段静音也记进 _played：不然 output_gap_stats 看不见欠载，
+            # 「用户耳朵里到底断了几处」永远是 0。
+            try:
+                import numpy as np
+                self._played.append((monotonic(),
+                                     np.zeros(frames, dtype=np.float32)))
+            except Exception:
+                pass
+            # 断完之后的下一帧做 8ms 淡入：数字静音切回声音会「咔」一下。
+            self._hole_fade = 1.0
             return
         # 队列里存的是 (波形, 标签)；老代码直接塞裸数组也兼容
         if isinstance(item, tuple):
@@ -400,6 +416,17 @@ class AudioPlayer:
             pass
         if n < frames:
             outdata[n:, 0] = 0.0
+        if self._hole_fade > 0.0:
+            # 断流之后的第一帧做 8ms 淡入，别「咔」一下
+            try:
+                import numpy as np
+                k = min(n, int(0.008 * (self._out_rate or SAMPLE_RATE)))
+                if k > 0:
+                    outdata[:k, 0] *= np.linspace(0.0, 1.0, k,
+                                                 dtype=np.float32)
+                    self._hole_fade = 0.0
+            except Exception:
+                self._hole_fade = 0.0
         # 淡出/淡入：每帧向目标音量靠近一点
         if self._gain != self._gain_target and self._gain_step > 0:
             step = self._gain_step
@@ -448,7 +475,8 @@ class AudioPlayer:
         avg = (self.depth_sum / self.depth_n) if self.depth_n else 0.0
         return {"min": self.depth_min, "max": self.depth_max,
                 "avg": round(avg, 2), "samples": self.depth_n,
-                "underruns": self.underruns, "drops": self.drops}
+                "underruns": self.underruns, "drops": self.drops,
+                "underrun_events": self.underrun_events}
 
     def push(self, pcm, tag=None) -> None:
         """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。"""

@@ -78,6 +78,7 @@ class DialogueConfig:
     degenerate_gap_frames: int = 12    # 距上次出新字超过这么多帧（≈1.6s）就算跑飞
     degenerate_chars: int = 8          # 同时总字数不能超过这个（正常说话不会）
     degenerate_cooldown: float = 2.0   # 切断后麦克风静音几秒（断掉「垃圾→麦克风→新一轮」）
+    collapse_frames: int = 8           # 句中连续静音多少帧算「碎块」（音没了字还在出）
     howl_hold_frames: int = 8         # 声学看门狗：连续多少帧可疑才判定（8帧≈0.53s，0 = 关闭）
     howl_hf_ratio: float = 0.8        # 声学看门狗：高频(>4kHz)能量占比阈值
     howl_bandwidth_hz: float = 5.0    # 声学看门狗：谱峰 3dB 带宽上限（窄带确认）
@@ -216,6 +217,11 @@ class Dialogue:
         self.howl_triggers = 0        # 被声学看门狗抓到的次数（诊断用）
         self.parrot_turns = 0          # 被判为「照抄提示词」的轮次（诊断用）
         self.recovery_rebuilds = 0     # 塌方后重建会话的次数（诊断用）
+        self.collapse_hits = 0         # 句中碎块（音没了字还在出）的次数（诊断用）
+        self._collapse_pending = False  # 这一轮结束后要重建会话（碎块恢复）
+        self._collapse_logged = False   # 这一轮已经报过碎块（别刷屏）
+        self._collapse_last_recover = 0.0  # 上次因为碎块重建会话的时刻
+        self._turn_silent_run = 0      # 本轮连续静音帧数（模型侧，诊断+判碎块用）
         self._last_recovery = 0.0      # 上一次塌方恢复的时刻（别连着重建）
         self._textonly_streak = 0       # 连续几轮被判「只吐字不出声」
         self._textonly_disabled = False  # 连续多次就自动降级（这个形态不是跑飞）
@@ -499,8 +505,20 @@ class Dialogue:
         t 是这一帧的采集时刻（time.monotonic），回声检测用它和播放器
         已播出的波形对齐；没有也不影响功能，只是回声判定退回电平。
         """
+        pcm = self.feed_mic(pcm, voiced, rms, t)
+        return self.step_model(pcm)
+
+    def feed_mic(self, pcm, voiced: bool, rms: float = 0.0, t: float | None = None):
+        """只处理**麦克风这一侧**：回声闸、插话打断、记忆链采集。
+
+        不推模型。产帧和麦克风解耦之后（见 step_model），主循环可以在
+        「这一帧麦克风还没到」的时候先产一帧出去，抖动缓冲才建得起来。
+
+        **返回真正要喂给模型的音频**：跑飞冷静期里它会被换成全零
+        （不能把刚切断的垃圾再喂回去），调用方要拿这个返回值去推模型。
+        """
         if not self._session_ready:
-            return None
+            return pcm
         now = time.monotonic()
         # 跑飞冷却：刚切断一轮跑飞，她外放的那段垃圾还在麦克风里回荡
         # （麦克风本身有 0.2s 延迟，回声还要再晚一点）。这段时间把麦克风静音
@@ -563,14 +581,39 @@ class Dialogue:
 
         if t is not None:
             self.mic_lag = (now - t) * 1000.0
-        t_infer = time.monotonic()
-        if self._last_feed:
-            self.loop_ms = (t_infer - self._last_feed) * 1000.0
-        self._last_feed = t_infer
         # ---- 记忆链：攒老大说的话，转写后写进记忆
         # 到这里 voiced 已经被回声闸改过了，是「真的有人在说话」。
         self._collect_user_audio(pcm, voiced)
         self._drain_asr()
+        return pcm
+
+    def step_model(self, pcm):
+        """推一次模型：产一帧、推给播放器、按节拍调度。
+
+        **这一步不再等麦克风。**
+
+        老实现里「喂麦克风」和「推模型」是同一个动作，于是产帧节奏被
+        麦克风帧率锁死：麦克风每 133.3ms 来一帧，主循环一圈就是 133.3ms，
+        和播放器的消耗速率**一模一样**。抖动缓冲（目标 6 帧）永远建不起来
+        （实测深度只有 1~3），队列一空就是整整 133ms 的数字静音插在话
+        中间 —— 老大报的「断断续续、抖动感强」就是这么来的。
+
+        现在模型这一步只管产帧，麦克风来不来它都走：推理 62~94ms < 一帧
+        133ms，产帧就能跑在实时前面，缓冲攒到 6 帧（0.8s），推理偶尔慢
+        一下也不会断流。pcm 是 None 时喂静音。
+        """
+        if not self._session_ready:
+            return None
+        if pcm is None:
+            try:
+                import numpy as np
+                pcm = np.zeros(FRAME_SAMPLES, dtype=np.float32)
+            except Exception:
+                pcm = None
+        t_infer = time.monotonic()
+        if self._last_feed:
+            self.loop_ms = (t_infer - self._last_feed) * 1000.0
+        self._last_feed = t_infer
         frame = self.backend.step(pcm)
         dt = (time.monotonic() - t_infer) * 1000.0
         self.infer_ms = dt
@@ -769,6 +812,8 @@ class Dialogue:
                 self._turn_in_voice = False    # 新的一轮：有声段状态复位
                 self._turn_degenerate = False  # 新的一轮：上一轮的跑飞标记作废
                 self._turn_parrot = False      # 新的一轮：上一轮的「照抄」标记作废
+                self._turn_silent_run = 0      # 新的一轮：句中静音计数从头数
+                self._collapse_logged = False  # 新的一轮：碎块日志重新允许报
                 self._hold_sentences = []
                 self._hold_text = ""
                 if self.player is not None:
@@ -851,6 +896,12 @@ class Dialogue:
                 self._turn_bursts += 1
         else:
             self._turn_in_voice = False
+        # 句中连续静音帧数（**模型侧**，跟播放链路无关）：
+        # 模型自己的音频头跟不上文字，播放器只是照实播。
+        if self.speaking:
+            self._turn_silent_run += 1
+        else:
+            self._turn_silent_run = 0
         if model_level > self._turn_peak_level:
             self._turn_peak_level = model_level
         try:
@@ -890,6 +941,21 @@ class Dialogue:
         # 气泡上的字就永远没有对应的声音——用户报的就是这个。
         # 所以这一轮还没出声时，文字先攒着，等出声了再一次性放给气泡。
         text = getattr(frame, "text", "") or ""
+        # --- 句中静音碎块：声音没了，字还在往外冒。
+        #     实测（2026-12-21 那段录音 + 200 多轮逐帧落盘）：81% 的有效
+        #     轮次有句中静音段，64% 超过 400ms，51% 超过 667ms；句中静音
+        #     帧占全部帧的 20.3%。用户听感就是「说话断断续续」。
+        #     判据：**静音的时候还在出字** —— 那是音频头跟不上文字；
+        #     正常停顿不出字，轮次结束也不再有字，都不会命中。
+        if (allowed and text
+                and self._turn_silent_run >= self.cfg.collapse_frames):
+            self.collapse_hits += 1
+            self._turn_silent_run = 0
+            self._collapse_pending = True
+            if not self._collapse_logged:
+                self._collapse_logged = True
+                self._diag(f"句中静音 {self.cfg.collapse_frames} 帧还接着出字："
+                           f"音频头跟不上文字（碎块），这一轮结束后重建会话")
         if text and allowed:
             for s in self.assembler.feed(text):
                 self._hold_sentences.append(s)
@@ -1218,6 +1284,17 @@ class Dialogue:
         self._set_phase(TurnPhase.IDLE)
         self._diag(f"一轮说完（{reason or '结束'}）：{len(self.assembler.current)} 字")
         self._maybe_soft_rebuild()
+        if self._collapse_pending:
+            # 句中碎块：这一轮的音频头已经跟不上文字了。换个新会话，
+            # 她下一句就恢复正常（见 _recover_session 的说明）。
+            # 但重建会把会话上下文清掉，所以别太频繁：60 秒最多一次。
+            self._collapse_pending = False
+            now = time.monotonic()
+            if (now - self._collapse_last_recover) >= 60.0:
+                self._collapse_last_recover = now
+                self._recover_session("句中碎块")
+            else:
+                self._diag("刚因为碎块重建过会话，这一次先不重建")
         self._after_turn()
         self._check_voice_drift()
 
@@ -1523,6 +1600,7 @@ class Dialogue:
             "howl_triggers": self.howl_triggers,
             "parrot_turns": self.parrot_turns,
             "recovery_rebuilds": self.recovery_rebuilds,
+            "collapse_hits": self.collapse_hits,
             "voice_drifts": self.voice_drifts,
             "infer_ms": round(self.infer_ms, 1),
             "infer_avg": round(self.infer_avg, 1),

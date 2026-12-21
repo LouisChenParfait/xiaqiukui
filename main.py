@@ -834,8 +834,16 @@ def main() -> int:
             if dialogue.has_pending():
                 dialogue.apply_pending()
 
+            # 她说话的时候**不等麦克风**。
+            # 老实现每轮都阻塞等一帧麦克风（133.3ms），于是主循环一圈
+            # 就等于 133.3ms —— 和播放器的消耗速率一模一样，抖动缓冲
+            # （目标 6 帧）永远建不起来（实测深度只有 1~3），队列一空就是
+            # 整帧 133ms 的数字静音插在话中间：老大报的「断断续续」。
+            # 现在麦克风有数据就喂、没有就照样产帧，产帧就能跑在实时前面。
+            # 空闲时仍然阻塞等：老大说话一帧都不能丢。
+            speaking = bool(getattr(dialogue, "speaking", False))
             if mic is not None:
-                item = mic.read(timeout=0.5)
+                item = mic.read(timeout=0.0 if speaking else 0.5)
             else:
                 item = None
                 time.sleep(0.2)
@@ -845,7 +853,12 @@ def main() -> int:
                 feed, voiced, rms = item[0], item[1], item[2]
                 t_cap = item[3] if len(item) > 3 else None
             try:
-                dialogue.feed(feed, voiced, rms, t_cap)
+                if speaking and item is None:
+                    # 这一轮没有新的麦克风数据：不喂麦克风（插话计数和
+                    # 记忆链都靠麦克风帧，别搅乱），但模型照样往前走一帧。
+                    dialogue.step_model(None)
+                else:
+                    dialogue.feed(feed, voiced, rms, t_cap)
             except Exception as exc:
                 # 单帧出错**不许**把整个后端带崩。真机事故：会话超 32k
                 # 上下文时 haru_llama 抛 RuntimeError，直接冒到顶层 ->
@@ -888,12 +901,14 @@ def main() -> int:
                 print(f"[run] 循环 {st['loop_ms']:.0f}ms 推理 {st['infer_ms']:.0f}ms "
                       f"节拍等 {st['pace_wait']:.0f}ms 麦滞后 {st['mic_lag']:.0f}ms | "
                       f"队列 {st['queue']} (均 {dp['avg']:.1f} 深 {dp['min']}~{dp['max']}) | "
-                      f"空转 {dp['underruns']} 丢帧 {dp['drops']} | "
+                      f"空转 {dp['underruns']}次/{dp.get('underrun_events', 0)}断 "
+                      f"丢帧 {dp['drops']} | "
                       f"| 断续 {gs["cuts"]}段/{gs["cut_s"]:.1f}s "
                       f"声{gs["voiced_s"]:.1f}s | "
                       f"推播差 {drift:+.1f}s | 播出声 {player.played_peak:.3f} "
                       f"| 打断 {st['interrupts']} | 无声轮 {st['silent_turns']} "
                       f"| 跑飞 {st['degenerate_turns']} 照抄 {st['parrot_turns']} "
+                      f"碎块 {st.get('collapse_hits', 0)} "
                       f"| 啸叫 {st['howl_triggers']} | 重建 {st['recovery_rebuilds']} "
                       f"| 记忆 {dialogue.asr_texts}条(丢回声{dialogue.asr_echo_drops}) 事实卡{len(memory.facts())} "
                       f"| 静音 {'开' if getattr(player, 'muted', False) else '关'} "
