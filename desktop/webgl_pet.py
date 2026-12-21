@@ -214,13 +214,7 @@ class ChromePet:
         try:
             self.cdp.call('Page.enable', timeout=20)
             self.cdp.call('Runtime.enable', timeout=20)
-            # 视口精确等于舞台尺寸：截出来的帧可以直接贴，不用缩放
-            self.cdp.call('Emulation.setDeviceMetricsOverride', {
-                'width': self.width, 'height': self.height,
-                'deviceScaleFactor': 1, 'mobile': False}, timeout=20)
-            # 页面背景设为透明，截图才带 alpha（桌面宠要逐像素透明）
-            self.cdp.call('Emulation.setDefaultBackgroundColorOverride', {
-                'color': {'r': 0, 'g': 0, 'b': 0, 'a': 0}}, timeout=20)
+            self._apply_emulation()
         except Exception as exc:
             self.error = 'CDP 初始化失败：%s' % exc;
             self.close()
@@ -323,6 +317,21 @@ class ChromePet:
         return n / max(0.001, time.time() - self._start_at)
 
     # -- 控制 ---------------------------------------------------------------
+    def _apply_emulation(self) -> None:
+        """视口=舞台尺寸 + 默认背景透明（截图/推流才带 alpha）。
+
+        这两个 CDP 覆盖会被导航/重载清掉：页面一跳转，桌宠就变成
+        一整块白底（老大真机报过「alpha 镂空抠像没有了，成白背景了」）。
+        所以启动时设一遍，Page.navigate 之后还要再设一遍。
+        """
+        # 视口精确等于舞台尺寸：截出来的帧可以直接贴，不用缩放
+        self.cdp.call('Emulation.setDeviceMetricsOverride', {
+            'width': self.width, 'height': self.height,
+            'deviceScaleFactor': 1, 'mobile': False}, timeout=20)
+        # 页面背景设为透明，截图才带 alpha（桌面宠要逐像素透明）
+        self.cdp.call('Emulation.setDefaultBackgroundColorOverride', {
+            'color': {'r': 0, 'g': 0, 'b': 0, 'a': 0}}, timeout=20)
+
     def navigate(self, url: str) -> bool:
         # 让页面跳到另一个地址（不重启 Chrome）。
         # 用它把 3D 桌宠从 file:// 切回 http://127.0.0.1:port/：
@@ -332,6 +341,11 @@ class ChromePet:
             return False
         try:
             self.cdp.call('Page.navigate', {'url': url}, timeout=20)
+            # 导航会清掉透明底覆盖 -> 立刻重设，不然变白底
+            try:
+                self._apply_emulation()
+            except Exception:
+                pass
             return True
         except Exception as exc:
             self.error = '跳转失败：%s' % exc
