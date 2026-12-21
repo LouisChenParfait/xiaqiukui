@@ -49,11 +49,6 @@ CHROME_FLAGS = [
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
     "--mute-audio",
-    # 默认背景透明：截图/推流才带 alpha。
-    # 光靠 CDP 的 Emulation.setDefaultBackgroundColorOverride 不够稳：
-    # 导航/重载会清掉，过一阵也会掉（老大真机报过「alpha 镂空抠像
-    # 没有了，成白背景了」）。这个浏览器级开关是底座，CDP 那道是补丁。
-    "--default-background-color=00000000",
 ]
 
 CHROME_CANDIDATES = [
@@ -240,6 +235,8 @@ class ChromePet:
             return False
         self.ready = True;
         self._start_at = time.time();
+        threading.Thread(target=self._emu_watchdog, daemon=True,
+                         name='emu-watchdog').start()
         return True
 
     def _wait_port(self, timeout: float = 30.0) -> int:
@@ -285,7 +282,13 @@ class ChromePet:
 
     # -- 帧 -----------------------------------------------------------------
     def _on_event(self, msg: dict) -> None:
-        if msg.get('method') != 'Page.screencastFrame':
+        method = msg.get('method') or ''
+        if method in ('Page.frameNavigated', 'Page.loadEventFired'):
+            # 导航/加载完成会把透明底和视口覆盖清掉 -> 立刻补上。
+            # 读线程里不能 call()（会等自己死锁），只能 send_only。
+            self._send_emulation()
+            return
+        if method != 'Page.screencastFrame':
             return;
         p = msg.get('params') or {};
         data = p.get('data')
@@ -336,6 +339,39 @@ class ChromePet:
         # 页面背景设为透明，截图才带 alpha（桌面宠要逐像素透明）
         self.cdp.call('Emulation.setDefaultBackgroundColorOverride', {
             'color': {'r': 0, 'g': 0, 'b': 0, 'a': 0}}, timeout=20)
+
+    def _send_emulation(self) -> None:
+        """透明底 + 视口覆盖，只发不等（可在读线程里调用）。"""
+        cdp = self.cdp
+        if cdp is None:
+            return
+        try:
+            cdp.send_only('Emulation.setDeviceMetricsOverride', {
+                'width': self.width, 'height': self.height,
+                'deviceScaleFactor': 1, 'mobile': False})
+            cdp.send_only('Emulation.setDefaultBackgroundColorOverride', {
+                'color': {'r': 0, 'g': 0, 'b': 0, 'a': 0}})
+        except Exception:
+            pass
+
+    def _emu_watchdog(self) -> None:
+        """每隔 1.5 秒重发一次透明底覆盖。
+
+        Emulation.setDefaultBackgroundColorOverride 跟着 CDP 会话走，
+        页面重载/导航（甚至会话还活着时）都会把它清掉，一掉桌宠就成
+        一整块白底（老大真机报过「alpha 镂空抠像没有了，成白背景了」）。
+        掉了最多 1.5 秒就补回来。
+        """
+        while self.ready:
+            time.sleep(1.5)
+            cdp = self.cdp
+            if not self.ready or cdp is None:
+                break
+            try:
+                cdp.call('Emulation.setDefaultBackgroundColorOverride', {
+                    'color': {'r': 0, 'g': 0, 'b': 0, 'a': 0}}, timeout=5)
+            except Exception:
+                pass
 
     def navigate(self, url: str) -> bool:
         # 让页面跳到另一个地址（不重启 Chrome）。
