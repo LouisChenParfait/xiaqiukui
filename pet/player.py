@@ -137,6 +137,24 @@ class AudioPlayer:
         # 真正播出去的波形（带时刻），回声检测要拿它当参考
         self._played: deque[tuple[float, object]] = deque(maxlen=96)
         self._hole_fade = 0.0        # 断流之后下一帧做 8ms 淡入（别咔一声）
+        # --- v3.7 填洞：模型吐出来的句中空洞 -------------------------
+        # 实测（196 轮逐帧落盘）：句中的空洞占活跃时间的 26%，
+        # 一段 2~3 帧（267~400ms），而且**紧挨着词边界**——
+        # 包络一顿一顿地砸到零，录音里量到的 2.7Hz 振幅调制
+        # （老大说的「抖动感」）就是这么来的。
+        #
+        # **关键：帧数必须不变。**
+        # 播放器的音频时钟和模型的帧率是 1:1 绑的（一帧 = 133.3ms =
+        # 一次声卡回调）。把空洞帧从流里删掉 = 音频总时长变短 =
+        # 推流速率跟不上消耗速率 = 队列见底 = 欠载 = 反而更断续。
+        # （这个坑真踩过：压洞版本队列从 6 掉到 1~3、欠载 40->937。）
+        # 所以改成**填**：空洞帧里放上一帧的余音（逐帧衰减），
+        # 帧数一模一样，推流速率一模一样，只有包络不再砸到零。
+        self._hole_rms = 0.01          # 低于这个电平算「没声音」
+        self._last_loud = None         # 上一帧有声波形（填洞用）
+        self._hole_run = 0             # 当前这段空洞已经填了几帧
+        self._holes_fixed = 0          # 填了几处空洞（诊断）
+        self._hole_frames_filled = 0   # 填了几帧（诊断）
         self._out_rate = SAMPLE_RATE      # 输出设备实际采样率（不等于 24k 时要重采样）
         self._out_channels = 1
         self._rs_buf = None               # 重采样跨帧缓冲
@@ -476,12 +494,89 @@ class AudioPlayer:
         return {"min": self.depth_min, "max": self.depth_max,
                 "avg": round(avg, 2), "samples": self.depth_n,
                 "underruns": self.underruns, "drops": self.drops,
-                "underrun_events": self.underrun_events}
+                "underrun_events": self.underrun_events,
+                "holes_fixed": self._holes_fixed,
+                "hole_frames_filled": self._hole_frames_filled}
 
     def push(self, pcm, tag=None) -> None:
-        """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。"""
+        """把一帧推进播放队列。tag 是这一帧属于哪一轮（对话主管用来对齐文字）。
+
+        v3.7：顺带把模型吐出来的**句中空洞**填上。
+        空洞 = 这一帧几乎没有声音（rms < 0.01）。
+        它是音频头跟不上文字留下的：实测占活跃时间的 26%，
+        一段 2~3 帧，正好卡在词与词之间 —— 包络一顿一顿地砸到零，
+        就是老大说的「断断续续、抖动感」。
+
+        填法：空洞帧里放**上一帧的余音**（同一段波形，逐帧 -9dB）。
+        第一帧原样接上（波形连续，一点接缝都没有），后面逐帧衰减。
+
+        **帧数一个不少**：播放器的音频时钟和模型帧率是 1:1 绑的
+        （一帧 133.3ms = 一次声卡回调），删帧会让音频总时长变短、
+        推流跟不上消耗，队列直接见底 —— 反而更断续（真踩过：
+        队列从 6 掉到 1~3、欠载 40->937）。这里只改内容，不改帧数。
+        """
         if not self.enabled or pcm is None:
             return
+        lvl = self._level(pcm)
+        if lvl < self._hole_rms:
+            filled = self._fill_tail(pcm)
+            if filled is not None:
+                pcm = filled
+                self._holes_fixed += 1
+                self._hole_frames_filled += 1
+        else:
+            self._hole_run = 0
+            self._last_loud = pcm
+        self._push_now(pcm, tag)
+
+    def _fill_tail(self, pcm):
+        """把空洞帧填成上一帧的余音（帧长不变）。
+
+        填不了就返回 None（原样放行）。
+        """
+        if self._last_loud is None or self._hole_run >= 3:
+            # 空洞超过 3 帧：那是真的停顿（词与词之间的正常间隔），
+            # 再填下去就变成「说完话还在嗡嗡」。
+            return None
+        try:
+            import numpy as np
+            a = np.asarray(self._last_loud, dtype=np.float32)
+            n = len(pcm)
+            if a.size == 0 or n == 0:
+                return None
+            # 余音：同一段波形重复，每重复一次衰减 9dB。
+            # 第一遍原样 -> 和上一帧严丝合缝，接缝处一点咔哒都没有。
+            # 跨帧也衰减：这段空洞的第 2 帧就是 -9dB，第 3 帧 -18dB。
+            gain = 0.355 ** self._hole_run
+            reps = int(np.ceil(n / len(a)))
+            dec = np.array([gain * (0.355 ** i) for i in range(reps)],
+                           dtype=np.float32)
+            out = np.concatenate([a * dec[i] for i in range(reps)])[:n]
+            self._hole_run += 1
+            return out.astype(np.float32)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _level(pcm) -> float:
+        try:
+            import numpy as np
+            a = np.asarray(pcm, dtype=np.float32)
+            if a.size == 0:
+                return 0.0
+            return float(np.sqrt(np.mean(a ** 2)))
+        except Exception:
+            return 0.0
+
+    def flush_gaps(self) -> None:
+        """一轮结束：把「余音」的上下文清掉。
+
+        下一轮的第一帧如果又是空洞，不该拿上一轮的声音去填。
+        """
+        self._last_loud = None
+        self._hole_run = 0
+
+    def _push_now(self, pcm, tag=None) -> None:
         try:
             self._q.put_nowait((pcm, tag))
             self.pushed_samples += len(pcm)
@@ -636,6 +731,8 @@ class AudioPlayer:
 
     def clear(self) -> None:
         """清空待播队列（用户插话时用：立刻掐掉正在说的话）。"""
+        self._last_loud = None
+        self._hole_run = 0
         while True:
             try:
                 self._q.get_nowait()

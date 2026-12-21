@@ -78,7 +78,9 @@ class DialogueConfig:
     degenerate_gap_frames: int = 12    # 距上次出新字超过这么多帧（≈1.6s）就算跑飞
     degenerate_chars: int = 8          # 同时总字数不能超过这个（正常说话不会）
     degenerate_cooldown: float = 2.0   # 切断后麦克风静音几秒（断掉「垃圾→麦克风→新一轮」）
-    collapse_frames: int = 8           # 句中连续静音多少帧算「碎块」（音没了字还在出）
+    collapse_frames: int = 2           # 句中连续静音多少帧算「空洞」（音没了字还在出）
+    collapse_rms: float = 0.01         # 「有声音」的门槛（实测：>=0.01 是真语音，
+                                        # <0.001 是纯静音，中间那一段是空洞）
     howl_hold_frames: int = 8         # 声学看门狗：连续多少帧可疑才判定（8帧≈0.53s，0 = 关闭）
     howl_hf_ratio: float = 0.8        # 声学看门狗：高频(>4kHz)能量占比阈值
     howl_bandwidth_hz: float = 5.0    # 声学看门狗：谱峰 3dB 带宽上限（窄带确认）
@@ -222,6 +224,7 @@ class Dialogue:
         self._collapse_logged = False   # 这一轮已经报过碎块（别刷屏）
         self._collapse_last_recover = 0.0  # 上次因为碎块重建会话的时刻
         self._turn_silent_run = 0      # 本轮连续静音帧数（模型侧，诊断+判碎块用）
+        self._mute_reason = ""         # 这一轮为什么没出声（诊断用）
         self._last_recovery = 0.0      # 上一次塌方恢复的时刻（别连着重建）
         self._textonly_streak = 0       # 连续几轮被判「只吐字不出声」
         self._textonly_disabled = False  # 连续多次就自动降级（这个形态不是跑飞）
@@ -725,7 +728,8 @@ class Dialogue:
             return False
         basis: list[str] = []
         try:
-            cur = (self.assembler.current or "").strip()
+            # 只看她最近说的这一段（回声是刚播出去的，延迟几百毫秒）
+            cur = (self.assembler.current or "").strip()[-80:]
             if cur:
                 basis.append(cur)
         except Exception:
@@ -813,6 +817,7 @@ class Dialogue:
                 self._turn_degenerate = False  # 新的一轮：上一轮的跑飞标记作废
                 self._turn_parrot = False      # 新的一轮：上一轮的「照抄」标记作废
                 self._turn_silent_run = 0      # 新的一轮：句中静音计数从头数
+                self._mute_reason = ""         # 新的一轮：静音原因重新记
                 self._collapse_logged = False  # 新的一轮：碎块日志重新允许报
                 self._hold_sentences = []
                 self._hold_text = ""
@@ -863,10 +868,16 @@ class Dialogue:
             # 「回啸」。既然一个字都没有，这段声音就不该出喇叭：
             # 等她真的开口（第一个字到达）再放声。
             mute_now = (not allowed) or getattr(self.player, "muted", False)
+            if not allowed:
+                self._mute_reason = "没放行（老大没说话/窗口过期）"
+            elif getattr(self.player, "muted", False):
+                self._mute_reason = "播放器静音"
             if self._turn_parrot:
                 mute_now = True          # 照抄提示词的那一轮：一帧声音都不放
+                self._mute_reason = "照抄提示词"
             if self._turn_text_chars == 0:
                 mute_now = True
+                self._mute_reason = self._mute_reason or "还没出字"
             if mute_now:
                 import numpy as np
                 pcm = np.zeros_like(pcm)
@@ -898,7 +909,9 @@ class Dialogue:
             self._turn_in_voice = False
         # 句中连续静音帧数（**模型侧**，跟播放链路无关）：
         # 模型自己的音频头跟不上文字，播放器只是照实播。
-        if self.speaking:
+        # v3.7 修：以前这里是「只要在说话就 +1」，数的是帧数不是静音——
+        # 于是空洞检测每 8 帧就误报一次（真机日志「碎块 15」就是这么来的）。
+        if self.speaking and model_level < self.cfg.collapse_rms:
             self._turn_silent_run += 1
         else:
             self._turn_silent_run = 0
@@ -954,13 +967,17 @@ class Dialogue:
             self._collapse_pending = True
             if not self._collapse_logged:
                 self._collapse_logged = True
-                self._diag(f"句中静音 {self.cfg.collapse_frames} 帧还接着出字："
-                           f"音频头跟不上文字（碎块），这一轮结束后重建会话")
+                # 只报不改：重建会话要把主循环堵住十几秒（prefill 很贵），
+                # 期间播放器被抽干 —— 那是更大的伤害。碎块只记数。
+                self._diag(f"句中空洞 {self.cfg.collapse_frames} 帧还接着出字："
+                           f"音频头跟不上文字（记数用，不换会话）")
         if text and allowed:
             for s in self.assembler.feed(text):
                 self._hold_sentences.append(s)
             # 照抄提示词（背角色卡）：这一轮从现在起不要了。
-            hit = self._looks_like_prompt_echo(self.assembler.current)
+            # 判「照抄」用 pending（自上次断句以来的那一小段），
+            # 不用整轮原话：整轮长的话更容易跟角色卡撞上 6 个字而误判。
+            hit = self._looks_like_prompt_echo(self.assembler.pending)
             if hit:
                 if not self._turn_parrot:
                     self._turn_parrot = True
@@ -1276,25 +1293,41 @@ class Dialogue:
             except Exception:
                 pass
         self.speaking = False
+        _allowed = self._turn_allowed     # 先留一份：下面要清零
         self._turn_allowed = False
         self._silence_run = 0
         self._barge_run = 0
         self._turns += 1
         self._emit_speak("end")
         self._set_phase(TurnPhase.IDLE)
+        # 播放器暂存的空洞帧（话尾的停顿）要推出去，不然它们卡在暂存区，
+        # 播放器会以为队列提前见底 -> 白记一次欠载。
+        try:
+            if self.player is not None and hasattr(self.player, "flush_gaps"):
+                self.player.flush_gaps()
+        except Exception:
+            pass
         self._diag(f"一轮说完（{reason or '结束'}）：{len(self.assembler.current)} 字")
+        try:
+            _ps = getattr(self.player, "played_samples", 0)
+            _pp = getattr(self.player, "pushed_samples", 0)
+            self._diag(f"本轮小结：{self._turn_frames_count} 帧 / 模型有声 "
+                       f"{self._turn_voice_frames} 帧 / 放行 {int(bool(_allowed))} / "
+                       f"播出 {int(bool(self._turn_audible))} / 静音原因 "
+                       f"{self._mute_reason or '无'} / 字 {len(self.assembler.current)} / "
+                       f"推播差 {(_pp - _ps) / 24000.0:+.2f}s")
+        except Exception:
+            pass
         self._maybe_soft_rebuild()
         if self._collapse_pending:
-            # 句中碎块：这一轮的音频头已经跟不上文字了。换个新会话，
-            # 她下一句就恢复正常（见 _recover_session 的说明）。
-            # 但重建会把会话上下文清掉，所以别太频繁：60 秒最多一次。
+            # 句中空洞：这一轮的音频头跟不上文字，吐出一段段没声音的帧。
+            # v3.7：**不再为此重建会话**。重建要把整个 prompt 重新 prefill
+            # 一遍（约 10 秒），主循环被堵、播放器被抽干 —— 79 个欠载
+            # = 10.5 秒硬静音，伤害比空洞本身大得多（真机日志实测）。
+            # 而且空洞是音频头的问题，换会话也治不好（实测换完照旧）。
             self._collapse_pending = False
-            now = time.monotonic()
-            if (now - self._collapse_last_recover) >= 60.0:
-                self._collapse_last_recover = now
-                self._recover_session("句中碎块")
-            else:
-                self._diag("刚因为碎块重建过会话，这一次先不重建")
+            self._diag("这一轮有句中空洞（累计 %d），不换会话——空洞是音频头的问题"
+                       % self.collapse_hits)
         self._after_turn()
         self._check_voice_drift()
 

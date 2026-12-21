@@ -159,13 +159,30 @@ class UtteranceAssembler:
         self.dedupe_ratio = dedupe_ratio
         self._recent: deque[str] = deque(maxlen=dedupe_window)
         self._buf = ""
+        self._raw = ""          # 本轮原话（气泡显示用），跟 _buf 分开
         self._turn = Turn()
 
     # ---------------------------------------------------------------- 状态
     @property
     def current(self) -> str:
-        """当前这一轮已经攒下的文本（实时气泡用）。"""
+        """当前这一轮她说的**原话全文**（实时气泡用）。
+
+        v3.7：以前这里返回的是 _buf —— 而 _buf 每次断句就被清空，
+        所以 current 其实只剩「最近一次断句之后的那一小段」。
+        气泡于是被固定在「老大，请转。」这种碎片上，看着像冻住了
+        （老大报的现象：气泡里的文字又被固定了）。
+        现在 current 是本轮原话的累积：她说什么，气泡就跟到哪。
+        """
         return self._turn.text
+
+    @property
+    def pending(self) -> str:
+        """还没断句的那一段（自上次句末标点以来）。
+
+        「照抄提示词」的判据要用它：判的是**这一小段**像不像在背卡片，
+        不是整轮（整轮长的话更容易跟角色卡撞上 6 个字而误判成背卡片）。
+        """
+        return self._buf
 
     @property
     def turn(self) -> Turn:
@@ -174,6 +191,7 @@ class UtteranceAssembler:
     def reset(self) -> None:
         """新一轮开始：清空累积，但去重历史保留（防复读要跨轮）。"""
         self._buf = ""
+        self._raw = ""
         self._turn = Turn()
 
     # ---------------------------------------------------------------- 写入
@@ -183,7 +201,9 @@ class UtteranceAssembler:
         if not chunk:
             return []
         self._buf += chunk
-        self._turn.text = self._buf
+        self._raw += chunk
+        # 气泡显示的是本轮原话（不能用 _buf：_buf 断句就被清空了）
+        self._turn.text = self._raw[-self.max_chars:]
 
         out: list[str] = []
         parts = split_sentences(self._buf)
@@ -207,6 +227,7 @@ class UtteranceAssembler:
             self._turn.sentences = self._turn.sentences[-self.max_sentences:]
             self._turn.text = "".join(self._turn.sentences)
             self._buf = self._turn.text
+            self._raw = self._turn.text
         return out
 
     def finish(self) -> str:
@@ -221,7 +242,8 @@ class UtteranceAssembler:
         if tail and not self._is_duplicate(tail):
             self._remember(tail)
             self._turn.sentences.append(tail)
-            self._turn.text = "".join(self._turn.sentences)
+        # 收尾后气泡显示本轮原话全文
+        self._turn.text = self._raw[-self.max_chars:]
         self._turn.ended_at = time.time()
         return tail
 
