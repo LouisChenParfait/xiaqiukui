@@ -4,7 +4,7 @@ v1 的三个硬伤（用户实测：没有记忆）
 
 1. 存的是碎片。v1 在每个有文本的帧上 memory.append("pet", spoken)，
    于是记忆文件里全是「我刚」「我刚才」「我刚才想」这种半句话。
-2. 只存一半。v1 只记团团的发言，老大说了什么从来没存过。
+2. 只存一半。v1 只记秋裤的发言，老大说了什么从来没存过。
 3. 写盘时截断。v1 的 _flush() 只写最近 max_recent（60）条，
    文件永远不超过 60 行——根本没有「长期记忆」这回事。
 
@@ -33,7 +33,7 @@ from typing import Any
 from .factify import factify
 from .sanitize import is_gibberish, worth_remembering
 
-SPEAKER_LABEL = {"pet": "团团", "user": "老大", "agent": "外面的 agent"}
+SPEAKER_LABEL = {"pet": "秋裤", "user": "老大", "agent": "外面的 agent"}
 USER_LABEL = "老大"      # 老大想让它换个称呼时改这里（配合 --user-name）
 
 # 人设长期记忆最多注入多少条进提示词。

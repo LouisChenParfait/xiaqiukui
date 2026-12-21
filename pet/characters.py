@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # ------------------------------------------------------------------ 形象
 SPRITES: dict[str, dict] = {
     "pixelkid": {
-        "name": "团团",
+        "name": "秋裤",
         "dir": "ui/assets/pixelkid",
         "desc": "圆脸短发的像素萌娃，软乎乎的，默认形象",
     },
@@ -98,7 +98,7 @@ DEFAULT_PERSONA = "tuan"
 # ------------------------------------------------------------------ 推荐搭配
 CHARACTERS: dict[str, dict] = {
     "tuan": {
-        "name": "团团",
+        "name": "秋裤",
         "title": "默认小伙伴",
         "sprite": "pixelkid",
         "persona": "tuan",
@@ -132,6 +132,10 @@ CHARACTERS: dict[str, dict] = {
 }
 
 DEFAULT_CHARACTER = "tuan"
+
+# 这一版只保留现在这一个形象（老大 2026-12-21 拍板）。
+# CHARACTERS / SPRITES 的数据一个没删，下一版加新角色时把开关改回 False 就行。
+SINGLE_CHARACTER_MODE = True
 
 
 # ------------------------------------------------------------------ 接口
@@ -184,12 +188,20 @@ def resolve(*, character: str | None = None, sprite: str | None = None,
 def catalog(current: dict | None = None) -> dict:
     """给选择器页面用的完整清单。"""
     from pet.card import PERSONAS
+    sprites = list(SPRITES.items())
+    characters = list(CHARACTERS.items())
+    if SINGLE_CHARACTER_MODE:
+        cur = current or resolve()
+        keep_sprite = cur.get("sprite") or DEFAULT_SPRITE
+        keep_char = cur.get("character") or DEFAULT_CHARACTER
+        sprites = [(k, v) for k, v in sprites if k == keep_sprite]
+        characters = [(k, v) for k, v in characters if k == keep_char]
     out = {
         "sprites": [
             {"id": k, "name": v["name"], "desc": v["desc"],
              "dir": v["dir"],
              "ready": (ROOT / v["dir"] / "meta.json").exists()}
-            for k, v in SPRITES.items()
+            for k, v in sprites
         ],
         "voices": [
             {"id": k, "name": v["name"], "desc": v["desc"],
@@ -205,7 +217,7 @@ def catalog(current: dict | None = None) -> dict:
             {"id": k, "name": v["name"], "title": v.get("title", ""),
              "desc": v.get("desc", ""), "sprite": v["sprite"],
              "persona": v["persona"], "voice": v["voice"]}
-            for k, v in CHARACTERS.items()
+            for k, v in characters
         ],
         "current": current or resolve(),
     }

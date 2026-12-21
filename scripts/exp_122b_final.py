@@ -101,7 +101,7 @@ def main() -> int:
     res["X2"] = run(backend, "X2 现状：引用她的原话",
                    build_system_prompt("user_talk", "老大就在旁边，随便聊点什么", persona="tuan",
                                       facts="- 老大叫老大",
-                                      history="团团：老大你今天忙到什么时候呀", other_name="老大"), uf)
+                                      history="秋裤：老大你今天忙到什么时候呀", other_name="老大"), uf)
     res["X3"] = run(backend, "X3 事实卡 + 概括叙述",
                    build_system_prompt("user_talk", "老大就在旁边，随便聊点什么", persona="tuan",
                                       facts="- 老大叫老大", history="", other_name="老大")

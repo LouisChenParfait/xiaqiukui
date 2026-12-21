@@ -78,7 +78,7 @@ def factify(text: str, user: str = "老大") -> str:
         return ""
     if is_question(t):
         return ""
-    # 冲着团团说的话不是关于老大的事实
+    # 冲着秋裤说的话不是关于老大的事实
     if "你" in t:
         return ""
     # 第一人称换成称呼：去掉「我」，把称呼放到句首

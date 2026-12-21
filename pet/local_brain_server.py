@@ -17,7 +17,7 @@
     python -m pet.local_brain_server --model D:\\hf_models\\MiniCPM5-1B
 
 工具：
-    think   给一个情境，让模型用团团的口吻说一句中文短句
+    think   给一个情境，让模型用秋裤的口吻说一句中文短句
     chat    自由对话（多轮，带 system 提示）
 
 依赖：transformers（已有 5.26.0）+ torch（已有 2.8.0+cu128）。
@@ -42,9 +42,9 @@ from pet.mcp_protocol import SUPPORTED_PROTOCOL_VERSION  # noqa: E402
 
 DEFAULT_MODEL = r"D:\\hf_models\\MiniCPM5-1B"
 
-# 团团的口吻提示。刻意短：base 模型会把长提示逐字背出来。
+# 秋裤的口吻提示。刻意短：base 模型会把长提示逐字背出来。
 PERSONA_PROMPT = "".join((
-    "你是「团团」，住在老大电脑里的小伙伴。你软乎乎、慢半拍、有点小淘气，",
+    "你是「秋裤」，住在老大电脑里的小伙伴。你软乎乎、慢半拍、有点小淘气，",
     "但脑子清楚。你说话轻、软、慢，像还没完全睡醒。",
     "你常常刚想到什么就随口说一句，说完就安静下来等老大接话。",
     "只说一句中文短话，不要解释，不要复述问题，不要用引号，不要超过40个字。"
@@ -167,8 +167,8 @@ def clean_line(text: str, *, max_chars: int = 40) -> str:
     if not text:
         return ""
     s = text.strip()
-    # 去掉常见前缀：「团团：」「助手：」等
-    for pre in ("\u56e2\u56e2\uff1a", "\u56e2\u56e2:", "\u52a9\u624b\uff1a",
+    # 去掉常见前缀：「秋裤：」「助手：」等
+    for pre in ("\u79cb\u88e4\uff1a", "\u79cb\u88e4:", "\u52a9\u624b\uff1a",
                  "\u52a9\u624b:", "AI\uff1a", "AI:"):
         if s.startswith(pre):
             s = s[len(pre):].strip()
@@ -203,7 +203,7 @@ class LocalBrainServer:
 
     # -- 工具实现 ---------------------------------------------------------
     def tool_think(self, args: dict) -> dict:
-        """给一个情境，让本地模型说一句团团风格的中文短句。"""
+        """给一个情境，让本地模型说一句秋裤风格的中文短句。"""
         situation = str(args.get("situation") or args.get("detail") or "").strip()
         if not situation:
             return {"ok": False, "error": "empty situation"}
@@ -258,7 +258,7 @@ class LocalBrainServer:
     def tool_list(self) -> list:
         return [
             {"name": "think",
-             "description": "\u7ed9\u4e00\u4e2a\u60c5\u5883\uff0c\u8ba9\u672c\u5730\u6a21\u578b\u4ee5\u56e2\u56e2\u53e3\u543b\u8bf4\u4e00\u53e5\u4e2d\u6587\u77ed\u53e5",
+             "description": "\u7ed9\u4e00\u4e2a\u60c5\u5883\uff0c\u8ba9\u672c\u5730\u6a21\u578b\u4ee5\u79cb\u88e4\u53e3\u543b\u8bf4\u4e00\u53e5\u4e2d\u6587\u77ed\u53e5",
              "inputSchema": {"type": "object", "properties": {
                 "situation": {"type": "string", "description": "\u53d1\u751f\u4e86\u4ec0\u4e48"},
                 "persona": {"type": "string", "description": "\u53ef\u9009\u7684\u8bed\u6c14\u8865\u5145"},

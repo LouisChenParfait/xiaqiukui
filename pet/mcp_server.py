@@ -1,4 +1,4 @@
-"""Haru 桌宠的 MCP server（stdio）：让接入 MCP 的 agent 直接让团团"说点什么"。
+"""Haru 桌宠的 MCP server（stdio）：让接入 MCP 的 agent 直接让秋裤"说点什么"。
 
 运行（agent 侧配置成 stdio server，例如 Claude Desktop / Claude Code / Cursor）：
 
@@ -6,8 +6,8 @@
 
 对外暴露的工具：
 - ``get_system_status``：查询本机运行状态（GPU / git / 空闲），喂给 agent。
-- ``get_pet_mood``：查询团团当前情绪/状态。
-- ``haru_say``：让团团说一句话（任务完成 / 出错 / 闲聊），
+- ``get_pet_mood``：查询秋裤当前情绪/状态。
+- ``haru_say``：让秋裤说一句话（任务完成 / 出错 / 闲聊），
   文本会 POST 到桌宠后端 ``http://127.0.0.1:8999/say``（由主进程消费并合成语音）。
 
 后端地址默认 ``http://127.0.0.1:8999``，可用环境变量 ``HARU_MCP_BACKEND`` 覆盖。

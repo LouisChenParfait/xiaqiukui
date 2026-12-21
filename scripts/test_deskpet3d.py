@@ -116,7 +116,7 @@ def main() -> int:
             print("  存帧 %s" % out)
 
         print("[3] /events 台词 -> 情绪")
-        # 先复位：连接时 /events 的问候语（团团在这里！）已经给了 joy 预设，
+        # 先复位：连接时 /events 的问候语（秋裤在这里！）已经给了 joy 预设，
         # 不复位的话愉悦度是顶格的，测不出变化
         pet.evaluate("window.pet.setEmotion({emotion:'neutral',intensity:1})")
         time.sleep(1.2)

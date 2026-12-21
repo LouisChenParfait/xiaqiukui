@@ -1,4 +1,4 @@
-"""小团团 · 原生桌面悬浮宠（Windows 分层窗口原型）。
+"""小秋裤 · 原生桌面悬浮宠（Windows 分层窗口原型）。
 
 对标 KuroCat 的形态：不是浏览器标签页，而是一个透明、无边框、置顶、鼠标穿透、
 漂浮在桌面上的小正太；键鼠互动驱动表情，SSE 接 Haru 后端驱动嘴型与气泡。
@@ -425,7 +425,7 @@ class LayeredWindow:
         ex = (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
               | WS_EX_TRANSPARENT | WS_EX_TOPMOST)
         self.hwnd = user32.CreateWindowExW(
-            ex, "HaruDesktopPet", "小团团", WS_POPUP,
+            ex, "HaruDesktopPet", "小秋裤", WS_POPUP,
             self.x, self.y, STAGE_W, STAGE_H, None, None, self._hinst, None)
         if not self.hwnd:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -1121,12 +1121,8 @@ def build_pet_menu(cat: dict | None) -> list:
     """
     cat = cat or {}
     items: list = []
-    chars = cat.get("characters") or []
-    if chars:
-        items.append(("sub", 0, "选择角色", [
-            ("item", CMD_CHARACTER_BASE + i,
-             c["name"] + "（" + (c.get("title") or "") + "）")
-            for i, c in enumerate(chars)]))
+    # 这一版只保留现在这一个形象（老大 2026-12-21 拍板），菜单里不再给「选择角色」。
+    # pet/characters.py 里的 CHARACTERS 数据还在，下一版加新角色时把这段放回去。
     personas = cat.get("personas") or []
     if personas:
         items.append(("sub", 0, "选择性格", [
@@ -1139,9 +1135,8 @@ def build_pet_menu(cat: dict | None) -> list:
             ("item", CMD_VOICE_BASE + i,
              vv["name"] + ("（缺文件）" if not vv.get("ready") else ""))
             for i, vv in enumerate(voices)]))
-    if cat:
-        items.append(("item", CMD_OPEN_SELECTOR, "打开角色选择页…"))
-        items.append(("sep", 0, None))
+    # 角色选择页入口也一起去掉了：这一版没有第二个角色可选。
+    # 网页选择器本身还在 http://127.0.0.1:8999/character.html（只调性格 / 音色）。
     # 人设长期记忆：她「一直该记得的事」，跟换角色不是一回事
     items.append(("item", CMD_OPEN_MEMORY, "人设长期记忆…"))
     items.append(("sep", 0, None))
@@ -1350,7 +1345,7 @@ def _follow_cursor_screen(st) -> bool:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="小团团 · 透明桌面悬浮宠")
+    ap = argparse.ArgumentParser(description="小秋裤 · 透明桌面悬浮宠")
     ap.add_argument("--x", type=int, default=None)
     ap.add_argument("--y", type=int, default=None)
     ap.add_argument("--port", type=int, default=8999, help="Haru SSE 后端端口")
@@ -1599,7 +1594,7 @@ def main() -> int:
             threading.Thread(target=_sse_listener, args=(url, st, fn, stop),
                              daemon=True).start()
 
-    print("[桌宠] 小团团已上桌：透明 / 置顶 / 鼠标穿透。", flush=True)
+    print("[桌宠] 小秋裤已上桌：透明 / 置顶 / 鼠标穿透。", flush=True)
     print("[桌宠] 零全局钩子：鼠标键盘完全不拦截，不会再飘。", flush=True)
     print("[桌宠] 鼠标移动 → 眼睛跟随；点她 → 随机反应（害羞/生气/闪躲…）；"
           "打字 → 嘴巴动；Alt+左键拖动；Ctrl+Alt+Q 退出。", flush=True)

@@ -19,7 +19,7 @@ from pet.backend import TorchBackend
 from pet.card import PERSONAS, build_system_prompt, render_card
 
 
-def _card(persona, situation=None, backchannel="low", name="团团"):
+def _card(persona, situation=None, backchannel="low", name="秋裤"):
     return render_card({
         "persona": persona,
         "name": name,
@@ -37,12 +37,12 @@ VARIANTS["A_v3_tuan"] = build_system_prompt(
     "user_talk", "老大就在旁边，随便聊点什么", persona="tuan")
 
 VARIANTS["B_zh_style"] = _card(
-    "你是「团团」，住在老大的电脑里，是老大的小伙伴。你软乎乎、慢半拍、有点小淘气，"
+    "你是「秋裤」，住在老大的电脑里，是老大的小伙伴。你软乎乎、慢半拍、有点小淘气，"
     "但脑子清楚：老大说什么你听得懂，会顺着话头接下去。你说话轻、软、慢，"
     "常常刚想到什么就随口说一句，说完就安静下来等老大接话。")
 
 VARIANTS["C_noquotable"] = _card(
-    "你是「团团」，住在老大的电脑里，是老大的小伙伴。\n"
+    "你是「秋裤」，住在老大的电脑里，是老大的小伙伴。\n"
     "性格：软乎乎、慢半拍、有点小淘气，但你脑子是清楚的——"
     "你能听懂老大在说什么，会顺着话头接下去。\n"
     "说话方式：简短、干脆，说完就停。对方没接话就安静等着，不自问自答。"

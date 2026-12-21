@@ -31,7 +31,7 @@ from pet.backend import LlamaBackend
 from pet.card import build_system_prompt
 from pet.memory import MemoryStore
 
-SIMPLE = "你是一只可爱的桌面宠物团团，会用简短活泼的中文跟主人聊天。"
+SIMPLE = "你是一只可爱的桌面宠物秋裤，会用简短活泼的中文跟主人聊天。"
 
 
 def card_prompt(with_memory: bool) -> str:

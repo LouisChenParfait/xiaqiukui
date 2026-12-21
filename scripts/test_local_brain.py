@@ -74,8 +74,8 @@ def test_protocol() -> None:
 
 def test_clean_line() -> None:
     print("[2] clean_line 清洗规则")
-    check("去前缀 团团：", clean_line("团团：你好呀") == "你好呀",
-          repr(clean_line("团团：你好呀")))
+    check("去前缀 秋裤：", clean_line("秋裤：你好呀") == "你好呀",
+          repr(clean_line("秋裤：你好呀")))
     check("去前缀 助手：", clean_line("助手：好的") == "好的")
     check("think 块被丢掉", clean_line("<think>思考</think>\n你好呀") == "你好呀",
           repr(clean_line("<think>思考</think>\n你好呀")))
@@ -175,7 +175,7 @@ def test_utf8_client() -> None:
         "    mid=m.get('id')\n"
         "    if mid is None: continue\n"
         "    if m.get('method')=='tools/list':\n"
-        "        r={'tools':[{'name':'think','description':'\u56e2\u56e2\u7684\u53e3\u543b'}]}\n"
+        "        r={'tools':[{'name':'think','description':'\u79cb\u88e4\u7684\u53e3\u543b'}]}\n"
         "    else:\n"
         "        r={}\n"
         "    sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':mid,'result':r},ensure_ascii=False)+chr(10))\n"
@@ -184,7 +184,7 @@ def test_utf8_client() -> None:
     client = MCPClient([py, "-c", code], cwd=str(ROOT), timeout=30.0)
     try:
         tools = client.list_tools()
-        check("中文 tools/list 能解码", tools and "团团的口吻" in tools[0]["description"], str(tools))
+        check("中文 tools/list 能解码", tools and "秋裤的口吻" in tools[0]["description"], str(tools))
     except Exception as exc:
         check("中文 tools/list 能解码", False, repr(exc))
     finally:

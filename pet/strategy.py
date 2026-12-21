@@ -8,7 +8,7 @@ Haru-4B 是 base 模型：问什么答什么，自己不会往深里带，所以
 只有几个关键词，也给不了「料」。
 
 于是加一层军师：一个小 LLM（本机 MiniCPM5-1B，走 MCP）在后台读最近几轮对话，
-产出一句白话——老大最近在聊什么、他心里在意什么——把这句塞进团团的系统提示词
+产出一句白话——老大最近在聊什么、他心里在意什么——把这句塞进秋裤的系统提示词
 （跟事实卡一个位置：白话叙述、无标题），她手里就有料了，可以顺着往下问。
 
 为什么不直接让小 LLM 写台词
@@ -81,7 +81,7 @@ def parse_strategy_line(raw: str, max_chars: int = STRATEGY_MAX_CHARS) -> str:
 
 
 class Strategist:
-    """军师：后台问小 LLM「老大最近在聊什么」，把答案塞进团团的提示词。
+    """军师：后台问小 LLM「老大最近在聊什么」，把答案塞进秋裤的提示词。
 
     用法：
         st = Strategist(client=mcp_client, memory=memory,
@@ -273,7 +273,7 @@ class Strategist:
             tx = str(t.get("text") or "").strip()
             if not tx:
                 continue
-            who = self.user_name if sp == "user" else "团团"
+            who = self.user_name if sp == "user" else "秋裤"
             lines.append(who + "：" + tx)
         if not lines:
             return ""

@@ -4,9 +4,9 @@
 下游 bridge 不需要动。
 
 - 记忆：Brain 持有 MemoryStore；事件驱动的会话重建时把最近记忆注入系统提示，
-  避免团团冷场时老说同一句话、重复上回忆。
+  避免秋裤冷场时老说同一句话、重复上回忆。
 - MCP：``mode="mcp"`` 时通过 MCPClient 调用外部 agent 的工具（如 get_system_status）
-  拿到运行时上下文，让团团基于"摸不到的情况"说那句瞎话。
+  拿到运行时上下文，让秋裤基于"摸不到的情况"说那句瞎话。
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def _line_is_sane(line: str) -> bool:
     实测「嗡嗡嗡……它在干嘛呢，我听不懂。」这种正常呆萌台词会被叠字判据拦掉，
     拿记忆的尺子量台词会误杀。台词只要不是同字连排和句内复读就放行。
 
-    拦下来就退回模板池，团团伙不会说出难听的话。
+    拦下来就退回模板池，秋裤伙不会说出难听的话。
     """
     if not line:
         return False
@@ -177,16 +177,16 @@ class Brain:
         return Utterance(text=text, kind=event.kind, voice_hint="呆萌含糊")
 
     def _decide_mcp(self, event: Event) -> Utterance:
-        """经 MCP 调外部 agent：让 agent 根据运行时状态决定团团说什么。
+        """经 MCP 调外部 agent：让 agent 根据运行时状态决定秋裤说什么。
 
-        这里把 agent 的视角翻译成团团能听懂的"摸不到的感觉"。
+        这里把 agent 的视角翻译成秋裤能听懂的"摸不到的感觉"。
 
         两种取词方式（self.mcp_direct）：
 - False（默认，历史行为）：只把 agent 的回答当成"外部听说的消息"，
   再从 TEMPLATES 里挑一句裹上去。适合接 Claude Code 这类会反问、会要工具的 agent。
 - True（本地模型）：直接用 agent 给的那句话当台词。适合本地小模型
   （MiniCPM5-1B 之类）——它吐出来的本来就是完整中文短句，
-  再套模板就成了"（团团从外面听说的情况）…所以我猜是这样的"这种废话。
+  再套模板就成了"（秋裤从外面听说的情况）…所以我猜是这样的"这种废话。
         """
         context = ""
         try:
@@ -195,8 +195,8 @@ class Brain:
         except Exception:
             context = ""
         # server 报错时返回的是 {"ok": false, "error": ...} 这种 JSON。
-        # 它不是「外部听说的消息」，不能塞进台词里——不然团团伙会念出
-        # 「（团团从外面听说的情况）{"ok": false...}……所以我猜是这样的。」
+        # 它不是「外部听说的消息」，不能塞进台词里——不然秋裤伙会念出
+        # 「（秋裤从外面听说的情况）{"ok": false...}……所以我猜是这样的。」
         if context.startswith("{"):
             try:
                 import json
@@ -223,7 +223,7 @@ class Brain:
         pool = list(TEMPLATES.get(event.kind, TEMPLATES["default"]))
         if context:
             vague = [
-                f"（团团从外面听说的情况）{context}……所以我猜是这样的。",
+                f"（秋裤从外面听说的情况）{context}……所以我猜是这样的。",
                 f"嗯嗯，外面的人说得有道理，我也觉得……可能。",
             ]
             text = self.rng.choice(vague)

@@ -17,8 +17,8 @@
 """
 from __future__ import annotations
 
-NAME = "小团团"    # 全名：自称、窗口标题、台词里
-SHORT = "团团"     # 简称：历史台词前缀、菜单短名
+NAME = "小秋裤"    # 全名：自称、窗口标题、台词里
+SHORT = "秋裤"     # 简称：历史台词前缀、菜单短名
 
 
 def display_name() -> str:

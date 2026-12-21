@@ -4,12 +4,12 @@
 
 1. **Pet → Agent（桌宠调 agent）**：`MCPClient` 作为 stdio MCP client，
    连接外部 agent 暴露的 MCP server（如 Claude Code / DeepSeek bridge / 自研 agent），
-   调用工具拿回运行时上下文，再让团团生成那句"瞎话"。
+   调用工具拿回运行时上下文，再让秋裤生成那句"瞎话"。
 
 2. **Agent → Pet（agent 推给桌宠）**：`MCPServer` 作为 stdio MCP server，
    暴露 Haru 自己的工具（`get_system_status` / `haru_say` / `get_pet_mood`），
    让接入 MCP 的 agent（KuroCat 上的 AI 助手，或用户自己的 agent）在任务
-   / 运行时状态变化时，直接让团团说点什么。
+   / 运行时状态变化时，直接让秋裤说点什么。
 
 协议细节（均为 MCP stdio 传输的最小闭环，stdlib 零依赖）：
 - JSON-RPC 2.0，消息为 **单行 JSON** + `\n` 分隔（MCP stdio 传输规范）。
@@ -182,9 +182,9 @@ class MCPServer:
             return {}
         if method == "tools/list":
             return {"tools": [
-                {"name": "get_system_status", "description": "查询团团正在看的本机运行状态（GPU / 进程 / 空闲）", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "get_pet_mood", "description": "查询团团当前的心情 / 状态", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "haru_say", "description": "让团团说一句话（例如任务完成、出错了）", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "要说的中文句子"}, "kind": {"type": "string", "description": "情绪/情境类型，如 idle_long / gpu_hot / agent_say"}}}},
+                {"name": "get_system_status", "description": "查询秋裤正在看的本机运行状态（GPU / 进程 / 空闲）", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "get_pet_mood", "description": "查询秋裤当前的心情 / 状态", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "haru_say", "description": "让秋裤说一句话（例如任务完成、出错了）", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "要说的中文句子"}, "kind": {"type": "string", "description": "情绪/情境类型，如 idle_long / gpu_hot / agent_say"}}}},
             ]}
         if method == "tools/call":
             name = str((params or {}).get("name") or "")

@@ -247,7 +247,7 @@ def test_parrot_resets():
     print("== 照抄之后下一轮能恢复出声 ==")
     from pet.dialogue import Dialogue, DialogueConfig
 
-    bad = "团团我是老大 我是老大的小伙伴我是团团的"
+    bad = "秋裤我是老大 我是老大的小伙伴我是秋裤的"
     # 剧本：背角色卡那帧 -> 两帧空 -> 新一轮说「你好哦」
     script = [frame(bad)] + [frame("") for _ in range(2)] + [frame("你好哦")] * 10
     be = ScriptBackend(script)

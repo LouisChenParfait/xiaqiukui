@@ -81,14 +81,14 @@ def main() -> int:
 
     results = {}
     results["V1"] = run(backend, "V1 现状写法（引用她的原话）",
-                        base_prompt(f"团团：{HER_LINE}\n老大：{USER_LINE}"))
+                        base_prompt(f"秋裤：{HER_LINE}\n老大：{USER_LINE}"))
     results["V2"] = run(backend, "V2 只引用老大说的话",
                         base_prompt(f"老大：{USER_LINE}"))
     results["V3"] = run(backend, "V3 不引用原话，只有一句叙述",
                         base_prompt("") + "\n老大刚才说了几句话，你们正聊着。")
     results["V4"] = run(backend, "V4 完全不给历史", base_prompt(""))
     results["V5"] = run(backend, "V5 现状写法 + 明确别复读",
-                        base_prompt(f"团团：{HER_LINE}\n老大：{USER_LINE}")
+                        base_prompt(f"秋裤：{HER_LINE}\n老大：{USER_LINE}")
                         + "\n上面是之前聊过的内容，不要重复那些句子，说点新的。")
 
     print("=" * 60, flush=True)

@@ -670,7 +670,7 @@
     var state = String(o.state || '').trim();
     chatterSpeaking = !!(kind && CHATTER_KINDS[kind]);
     // 人设长期记忆：kind='persona' 的事件不带台词，只带性格基调
-    // 「团团在这里！」只是后端上线提示，别拿它占气泡
+    // 「秋裤在这里！」只是后端上线提示，别拿它占气泡
     // （连接重建时会再来一次，气泡不该跟着闪）。
     if (kind === 'back_online') {
       return;

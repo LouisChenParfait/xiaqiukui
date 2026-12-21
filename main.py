@@ -650,7 +650,7 @@ def main() -> int:
         except Exception as exc:
             print(f"[main] 长期记忆接口没接上：{exc}", flush=True)
 
-    # ---- 事件源（路线 A）：GPU 发烫 / git 提交 / 空闲 → 让团团伙一句
+    # ---- 事件源（路线 A）：GPU 发烫 / git 提交 / 空闲 → 让秋裤伙一句
     from pet.brain import Brain
     from pet.events import EventBus
     bus = EventBus(ROOT, mock=args.mock, idle_seconds=args.idle_seconds)
@@ -658,7 +658,7 @@ def main() -> int:
     def _spawn_decide(brain, ev, out_q):
         """后台算台词：本地模型推理 1~3 秒，不能挡住主循环读麦克风。
 
-        算完把台词塞进 out_q，主循环下一轮会取出来让团团伙说。
+        算完把台词塞进 out_q，主循环下一轮会取出来让秋裤伙说。
         同一时刻只允许一个推理在跑（本地模型是独占的，排队更稳）。
         """
         import threading
@@ -801,7 +801,7 @@ def main() -> int:
     mic_silent = 0
     try:
         while not _stop.is_set():
-            # 外部让团团伙说的话（MCP agent / /say）
+            # 外部让秋裤伙说的话（MCP agent / /say）
             while True:
                 try:
                     text, kind = say_q.get_nowait()
@@ -810,7 +810,7 @@ def main() -> int:
                 try:
                     dialogue.say(text, kind)
                 except Exception as exc:
-                    print(f"[main] 团团说这句时出错：{exc}", flush=True)
+                    print(f"[main] 秋裤说这句时出错：{exc}", flush=True)
 
             # 事件源（低频）
             now = time.time()

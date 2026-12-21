@@ -20,7 +20,7 @@ import numpy as np
 
 from pet.backend import LlamaBackend
 
-PROMPT = '你是一只可爱的桌面宠物团团，会用简短活泼的中文跟主人聊天。'
+PROMPT = '你是一只可爱的桌面宠物秋裤，会用简短活泼的中文跟主人聊天。'
 
 
 def main() -> int:

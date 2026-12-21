@@ -67,7 +67,7 @@ def test_card():
 
     prompt = build_system_prompt("user_talk", "", persona="tuan",
                                  facts="- 老大在做一个叫 Haru 的桌宠",
-                                 history="老大：今天在调桌宠\n团团：我知道呀")
+                                 history="老大：今天在调桌宠\n秋裤：我知道呀")
     check("注入事实", "Haru 的桌宠" in prompt)
     check("注入最近对话", "今天在调桌宠" in prompt)
     # 实验结论：结构化清单块会让 base model「对着记忆说话」，必须用叙述式
@@ -100,7 +100,7 @@ def test_memory():
         check("抽出事实", any("Haru" in f for f in facts), facts)
         hist = ms.history_block(10)
         check("历史有老大", "老大：我在做一个叫 Haru 的桌宠项目" in hist, hist)
-        check("历史有团团", "团团：你好呀" in hist, hist)
+        check("历史有秋裤", "秋裤：你好呀" in hist, hist)
         check("历史有 agent", "外面的 agent：任务完成" in hist, hist)
 
         ms2 = MemoryStore(tmp)
@@ -184,7 +184,7 @@ def test_factify():
           factify("我们明天开会"))
     check("问句不事实化", factify("今天天气怎么样？") == "", factify("今天天气怎么样？"))
     check("带问号的也不事实化", factify("你在干嘛？") == "", factify("你在干嘛？"))
-    check("冲着团团说的不算老大的事实", factify("你今天怎么样") == "",
+    check("冲着秋裤说的不算老大的事实", factify("你今天怎么样") == "",
           factify("你今天怎么样"))
     check("识别疑问句", is_question("你吃饭了吗") and not is_question("我吃饱了"))
 
@@ -225,7 +225,7 @@ def test_history_mode():
     from pet.card import (HISTORY_MODE_FACTS, HISTORY_MODE_NARRATE, HISTORY_MODE_QUOTE,
                           build_system_prompt)
 
-    hist = "团团：老大你今天忙到什么时候呀"
+    hist = "秋裤：老大你今天忙到什么时候呀"
     facts = "- 老大叫老大"
 
     p_facts = build_system_prompt("user_talk", "老大就在旁边", persona="tuan",
@@ -274,7 +274,7 @@ def test_prompt_echo_guard():
     d._prompt_text = build_system_prompt("user_talk", "老大就在旁边", persona="tuan")
 
     # 真机事故里她背的是这一段
-    bad = "团团我是老大 我是老大的小伙伴我是团团的"
+    bad = "秋裤我是老大 我是老大的小伙伴我是秋裤的"
     check("认出背角色卡", d._looks_like_prompt_echo(bad) != "",
           d._looks_like_prompt_echo(bad))
 
@@ -879,26 +879,26 @@ def test_pet_menu():
     cat = catalog()
     items = pw.build_pet_menu(cat)
     labels = [it[2] for it in items]
-    check("菜单有三轴子菜单",
-          all(x in labels for x in ("选择角色", "选择性格", "选择音色")), labels)
-    check("菜单有选择页入口", "打开角色选择页…" in labels, labels)
+    check("菜单里没有角色选择（这一版只留一个形象）",
+          "选择角色" not in labels, labels)
+    check("菜单没有角色选择页入口",
+          "打开角色选择页…" not in labels, labels)
+    check("菜单有性格 / 音色两个子菜单",
+          all(x in labels for x in ("选择性格", "选择音色")), labels)
     check("菜单有隐藏 / 静音 / 退出",
           all(x in labels for x in ("隐藏桌宠", "静音", "退出桌宠")), labels)
 
     subs = {it[2]: it[3] for it in items if it[0] == "sub"}
-    check("角色子菜单项数对",
-          len(subs["选择角色"]) == len(cat["characters"]), len(subs["选择角色"]))
+    check("这一版只暴露一个角色预设", len(cat["characters"]) == 1, cat["characters"])
     check("性格子菜单项数对",
           len(subs["选择性格"]) == len(cat["personas"]), len(subs["选择性格"]))
     check("音色子菜单项数对",
           len(subs["选择音色"]) == len(cat["voices"]), len(subs["选择音色"]))
 
     # 命令号 -> 发给后端的 spec
-    want = cat["characters"][1]
+    # 角色命令号这一版没有菜单入口了，但解析逻辑留着（下一版加新角色直接能用）。
     spec = pw.resolve_menu_command(tray.CMD_CHARACTER_BASE + 1, cat)
-    check("角色命令号对得上",
-          spec and spec.get("character") == want["id"]
-          and spec.get("sprite") == want["sprite"], spec)
+    check("角色命令号没入口时返回空", spec is None, spec)
     spec = pw.resolve_menu_command(tray.CMD_PERSONA_BASE, cat)
     check("性格命令号对得上",
           spec == {"persona": cat["personas"][0]["id"]}, spec)
@@ -917,7 +917,7 @@ def test_pet_menu():
     menu, subs = tray.build_menu(items)
     try:
         check("真菜单建出来了", bool(menu), menu)
-        check("三个子菜单都建了", len(subs) == 3, len(subs))
+        check("两个子菜单都建了", len(subs) == 2, len(subs))
     finally:
         for s in subs:
             tray.user32.DestroyMenu(s)

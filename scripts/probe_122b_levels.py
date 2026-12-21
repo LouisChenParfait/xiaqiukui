@@ -27,7 +27,7 @@ def main() -> int:
         reference_path=str(ROOT / 'assets' / 'voice.wav'),
         context=8192, gpu_expert_layers=3, max_frames=256,
     )
-    backend.open('你是一只可爱的桌面宠物团团，会用简短活泼的中文跟主人聊天。',
+    backend.open('你是一只可爱的桌面宠物秋裤，会用简短活泼的中文跟主人聊天。',
                  speak_first=True)
     print('silent tokens:', sorted(backend.silent_tokens), flush=True)
     rows = []

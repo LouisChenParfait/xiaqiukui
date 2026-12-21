@@ -80,21 +80,42 @@ def collect_files(include_memory: bool = True) -> list[Path]:
     return sorted(out)
 
 
+def name_variants(s: str) -> list[str]:
+    """名字的所有写法：原样 + 一反斜杠转义 + 两反斜杠转义。
+
+    压缩过的 JS（deskpet3d.html）和 bytes 字面量里的中文常写成反斜杠 uXXXX 的
+    转义形式，纯文本替换抓不到，所以三种写法都要一起换。
+    """
+    if not s:
+        return []
+    bs = chr(92)
+    one = ''.join(bs + 'u%04x' % ord(ch) for ch in s)
+    return [s, one, one.replace(bs, bs + bs)]
+
+
 def make_replacer(old_name: str, old_short: str, new_name: str, new_short: str):
     """一次性替换，避免新名被再替一遍。"""
     mapping = {}
-    if old_name:
-        mapping[old_name] = new_name
+    pairs = [(old_name, new_name)]
     if old_short and old_short != old_name:
-        mapping[old_short] = new_short
+        pairs.append((old_short, new_short))
+    for o, n in pairs:
+        for ov, nv in zip(name_variants(o), name_variants(n)):
+            mapping[ov] = nv
     if not mapping:
         return lambda s: s
+    # 长写法先匹配：两反斜杠版里含着一反斜杠版
     keys = sorted(mapping, key=len, reverse=True)
     pattern = re.compile('|'.join(re.escape(k) for k in keys))
 
     def repl(s: str) -> str:
         return pattern.sub(lambda m: mapping[m.group(0)], s)
     return repl
+
+
+def count_name(txt: str, name: str) -> int:
+    """一个名字在文本里出现多少次（原样 + 两种转义写法）。"""
+    return sum(txt.count(v) for v in name_variants(name))
 
 
 def read_text_keep(p: Path) -> str:
@@ -144,7 +165,7 @@ def main() -> int:
                 txt = read_text_keep(p)
             except Exception:
                 continue
-            n = txt.count(cur_name) + (txt.count(cur_short) if cur_short != cur_name else 0)
+            n = count_name(txt, cur_name) + (count_name(txt, cur_short) if cur_short != cur_name else 0)
             hits += n
             if n:
                 touched += 1
@@ -193,7 +214,7 @@ def main() -> int:
         new = repl(txt)
         if new == txt:
             continue
-        n = txt.count(old_name) + (txt.count(old_short) if old_short != old_name else 0)
+        n = count_name(txt, old_name) + (count_name(txt, old_short) if old_short != old_name else 0)
         total += n
         rel = p.relative_to(ROOT).as_posix()
         changed.append((rel, n))
@@ -218,7 +239,7 @@ def main() -> int:
             txt = read_text_keep(p)
         except Exception:
             continue
-        leftover += txt.count(old_name) + (txt.count(old_short) if old_short != old_name else 0)
+        leftover += count_name(txt, old_name) + (count_name(txt, old_short) if old_short != old_name else 0)
     print('校验：旧名残留 %d 处' % leftover)
     return 0 if leftover == 0 else 1
 

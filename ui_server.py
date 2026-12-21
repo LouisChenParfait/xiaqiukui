@@ -1,7 +1,7 @@
 """桌宠 UI 服务：静态页面 + SSE 事件推送。
 
 浏览器打开 http://127.0.0.1:8999/pet-boy.html
-Python 侧调用 emit(text, kind) 让团团说话。
+Python 侧调用 emit(text, kind) 让秋裤说话。
 无第三方依赖，只用标准库。
 """
 
@@ -18,10 +18,10 @@ from pathlib import Path
 UI_DIR = Path(__file__).resolve().parent / "ui"
 _clients: list[queue.Queue] = []       # 文本气泡
 _speak_clients: list[queue.Queue] = []  # 实时音素/嘴型驱动
-_say_clients: list[queue.Queue] = []   # 后端消费的「让团团说」队列（/say -> 语音合成）
+_say_clients: list[queue.Queue] = []   # 后端消费的「让秋裤说」队列（/say -> 语音合成）
 _lock = threading.Lock()
 
-PET_STATE = "idle"          # 当前团团状态：idle / listening / speaking / reacting
+PET_STATE = "idle"          # 当前秋裤状态：idle / listening / speaking / reacting
 _mute_target = None            # 播放器（托盘菜单的「静音」开关打 /mute 端点）
 _character_target = None       # main.py 注册的「换角色」回调（人设/音色要重建会话）
 _persona_memory_getter = None   # () -> list[str]，读当前长期记忆
@@ -127,7 +127,7 @@ def set_pet_state(s: str) -> None:
 
 
 def emit_say(text: str, kind: str = "agent_say") -> None:
-    """agent / 外部触发的「让团团说这句话」：推给所有页面的气泡 + 订阅者的说话队列。"""
+    """agent / 外部触发的「让秋裤说这句话」：推给所有页面的气泡 + 订阅者的说话队列。"""
     emit(text, kind)
     payload = f"data: {json.dumps({'text': text, 'kind': kind}, ensure_ascii=False)}\n\n"
     with _lock:
@@ -257,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/events"):
-            self._sse(_clients, b"data: {\"text\":\"\\u56e2\\u56e2\\u5728\\u8fd9\\u91cc\\uff01\",\"kind\":\"back_online\"}\n\n")
+            self._sse(_clients, b"data: {\"text\":\"\\u79cb\\u88e4\\u5728\\u8fd9\\u91cc\\uff01\",\"kind\":\"back_online\"}\n\n")
             return
 
         if self.path.startswith("/speak"):

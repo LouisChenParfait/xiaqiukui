@@ -25,7 +25,7 @@ SIT = "老大就在旁边，你们随意聊着。老大说话时认真听着，�
 def card(persona, situation=SIT, backchannel="low", extra=""):
     text = render_card({
         "persona": persona,
-        "name": "团团",
+        "name": "秋裤",
         "gender": "female",
         "backchannel": backchannel,
         "other_name": "老大",
@@ -35,7 +35,7 @@ def card(persona, situation=SIT, backchannel="low", extra=""):
     return text + extra
 
 
-B = ("你是「团团」，住在老大的电脑里，是老大的小伙伴。你软乎乎、慢半拍、有点小淘气，"
+B = ("你是「秋裤」，住在老大的电脑里，是老大的小伙伴。你软乎乎、慢半拍、有点小淘气，"
      "但脑子清楚：老大说什么你听得懂，会顺着话头接下去。你说话轻、软、慢，"
      "常常刚想到什么就随口说一句，说完就安静下来等老大接话。")
 
@@ -49,10 +49,10 @@ VARIANTS["F_B_pure"] = card(B)
 VARIANTS["G_B_plus_memory"] = card(
     B, extra="\n" + _memory_block(
         "- 老大在做一个叫 Haru 的桌宠",
-        "老大：今天在调桌宠\n团团：我知道呀"))
+        "老大：今天在调桌宠\n秋裤：我知道呀"))
 
 VARIANTS["H_B_first_person"] = card(
-    "你是「团团」，住在老大的电脑里，是老大的小伙伴。\n"
+    "你是「秋裤」，住在老大的电脑里，是老大的小伙伴。\n"
     "你软乎乎、慢半拍、有点小淘气，但脑子清楚：老大说什么你听得懂，"
     "会顺着话头接下去。\n"
     "你说话轻、软、慢，常常刚想到什么就随口说一句，说完就安静下来等老大接话。")

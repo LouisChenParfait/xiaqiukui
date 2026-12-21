@@ -37,10 +37,10 @@
 </style>
 </head>
 <body>
-<h1>挑一个你喜欢的桌宠</h1>
-<div class="sub">形象 × 性格 × 音色，三样随便搭。换完立刻生效，不用重启桌宠。</div>
+<h1>小秋裤 · 性格与音色</h1>
+<div class="sub">这一版只保留现在这一个形象。下面调性格和音色，换完立刻生效，不用重启桌宠。</div>
 
-<div class="card">
+<div class="card" id="cardPresets">
   <h2>推荐搭配</h2>
   <div class="row presets" id="presets"></div>
 </div>
@@ -59,7 +59,7 @@
   </div>
 </div>
 
-<div class="card"><h2>形象</h2><div class="row" id="sprites"></div></div>
+<div class="card" id="cardSprites"><h2>形象</h2><div class="row" id="sprites"></div></div>
 <div class="card"><h2>性格</h2><div class="row" id="personas"></div></div>
 <div class="card"><h2>音色</h2><div class="row" id="voices"></div></div>
 
@@ -115,6 +115,8 @@ function paint(){
       "<div class=\"t\">" + esc(x.name) + "</div>" +
       "<div class=\"d\">" + esc(x.desc) + (x.ready?"":"（文件缺失）") + "</div></div>";
   }).join("");
+  el("cardPresets").style.display = c.characters.length > 1 ? "" : "none";
+  el("cardSprites").style.display = c.sprites.length > 1 ? "" : "none";
   var cur = c.current || {};
   el("pname").textContent = c.characters.filter(function(x){return x.id===pick.character;})
       .map(function(x){return x.name;})[0] || pick.sprite;
