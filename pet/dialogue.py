@@ -34,8 +34,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from .card import (HISTORY_MODE_FACTS, HISTORY_MODE_QUOTE, build_line_prompt,
-                    build_system_prompt)
+from .card import (HISTORY_MODE_FACTS, HISTORY_MODE_QUOTE, build_chat_prompt,
+                    build_line_prompt, build_system_prompt)
 from .echo import EchoDetector
 from .howl import HowlDetector
 from .utterance import UtteranceAssembler, longest_common_substring
@@ -312,6 +312,12 @@ class Dialogue:
         return HISTORY_MODE_QUOTE
 
     def _chat_prompt(self) -> str:
+        if getattr(self.backend, "prompt_style", "") == "chat":
+            # 文本大脑（MiniCPM 这类指令小模型）：提示词用短人设+说话规则那套
+            return build_chat_prompt(
+                persona=self.cfg.persona, facts=self._facts(),
+                history=self._history(), persona_memory=self._persona_memory(),
+                strategy=self._strategy_line(), other_name=self.cfg.user_name)
         kw = dict(persona=self.cfg.persona, facts=self._facts(),
                   history=self._history(), other_name=self.cfg.user_name,
                   history_mode=self._history_mode())
@@ -367,6 +373,11 @@ class Dialogue:
         所以基准只留**人设那几段**：背角色卡照样抓，其它一律放过。
         """
         try:
+            if getattr(self.backend, "prompt_style", "") == "chat":
+                # 文本大脑：基准只留人设那几行（不含语气示例/规则，免得误伤）
+                return build_chat_prompt(
+                    persona=self.cfg.persona, other_name=self.cfg.user_name,
+                    with_rules=False)
             return build_system_prompt(
                 "user_talk", "老大就在旁边，随便聊点什么",
                 persona=self.cfg.persona, facts="", history="",
@@ -744,6 +755,13 @@ class Dialogue:
                     self.memory.append("user", text)
                 except Exception:
                     pass
+            # 文本大脑（MiniCPM 等）听不到音频：把老大的原话喂给它生成回复
+            hear = getattr(self.backend, "hear_user_text", None)
+            if callable(hear):
+                try:
+                    hear(text)
+                except Exception as exc:
+                    self._diag("文本大脑没接住转写：%s" % exc)
             self._diag("听到老大说：%s" % text)
 
     def _looks_like_pet_echo(self, text: str) -> bool:
@@ -1537,6 +1555,13 @@ class Dialogue:
         # TTS 嗓子：这一轮没念出来的话统统作废（别让她的声音在
         # 老大说完话之后又冒出来）
         self._tts_cancel(self._turn_id)
+        # 文本大脑：还没吐出来的回复也作废
+        cancel = getattr(self.backend, "cancel_pending", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                pass
         if self.player is not None:
             try:
                 self.player.fade_out(self.cfg.interrupt_fade)

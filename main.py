@@ -67,9 +67,10 @@ from pet.memory import MemoryStore                         # noqa: E402
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Haru 桌宠 v3")
     ap.add_argument("--mock", action="store_true", help="不加载模型，只验证链路")
-    ap.add_argument("--backend", default="auto", choices=["auto", "torch", "llama", "vllm"],
+    ap.add_argument("--backend", default="auto", choices=["auto", "torch", "llama", "vllm", "minicpm"],
                     help="模型后端：auto=启动时让你选 4B/122B（非交互默认 4B）/ "
-                         "torch=本机PyTorch / llama=122B GGUF / vllm=realtime WS")
+                         "torch=本机PyTorch / llama=122B GGUF / vllm=realtime WS / "
+                         "minicpm=MiniCPM5-1B 文本大脑（轻量，要配 --tts-voice 与 ASR）")
     ap.add_argument("--model", default="",
                     help="模型：本地目录优先（默认 models/Haru-4B），也可给 HF 仓库名")
     ap.add_argument("--device", default="cuda")
@@ -233,6 +234,32 @@ def _resolve_model(args) -> str:
         return str(local)
     os.environ["HF_HUB_OFFLINE"] = "0"
     return "higurashi-ai/Haru-4B"
+
+
+def _resolve_minicpm(args) -> str:
+    """文本大脑（MiniCPM5-1B）的模型目录。
+
+    --model 指定 > 本机查找（models/ 或各盘 hf_models/）> HF 仓库名。
+    """
+    raw = (args.model or "").strip()
+    if raw:
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = ROOT / raw
+        if cand.is_dir():
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            print(f"[main] 使用本地模型：{cand}", flush=True)
+            return str(cand)
+        os.environ["HF_HUB_OFFLINE"] = "0"
+        return raw
+    from pet.localpaths import find_local_brain_model
+    local = find_local_brain_model()
+    if local and Path(local).is_dir():
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        print(f"[main] 使用本地模型：{local}", flush=True)
+        return local
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    return "openbmb/MiniCPM5-1B"
 
 
 def _pick_mic(args):
@@ -535,6 +562,8 @@ def main() -> int:
                       guidance_scale=args.guidance_scale)
         if args.backend == "torch":
             kwargs.update(model_repo=_resolve_model(args), device=args.device)
+        elif args.backend == "minicpm":
+            kwargs.update(model_path=_resolve_minicpm(args), device=args.device)
         elif args.backend == "llama":
             kwargs.update(gguf=args.gguf, quant=args.llama_quant,
                           gpu_expert_layers=args.llama_gpu_layers)
@@ -592,6 +621,10 @@ def main() -> int:
             print(f"[main] ⚠ 换嗓子失败（仍用秋裤自己的声音）：{exc}",
                   flush=True)
             tts_voice = None
+
+    if args.backend == "minicpm" and tts_voice is None:
+        print("[main] ⚠ minicpm 文本大脑没有自己的嗓子：加 --tts-voice cosyvoice:qiuku 才会出声",
+              flush=True)
 
     dialogue = Dialogue(
         backend, memory, player=player, config=cfg,
