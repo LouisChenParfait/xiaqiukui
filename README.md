@@ -83,9 +83,14 @@ scripts\selftest.bat        # 自检（不需要模型）
 
 ### 后端可插拔
 
-`--backend` 三选一，上层逻辑（人设、记忆、桌宠 UI）跟模型无关，换模型不用改代码：
+`--backend` 四选一，上层逻辑（人设、记忆、桌宠 UI）跟模型无关，换模型不用改代码：
 
 - `torch` —— 本机 PyTorch 跑 Haru-4B，**默认**，12 GB 显存就够
+- `minicpm` —— **方案 B（瘦身）**：MiniCPM5-1B 文本大脑（权重约 2 GB）+ 离线 ASR 听 + TTS 嗓子说。
+  不是原生双工（等 ASR 断句后再生成，延迟比 4B 高），必须配 `--tts-voice`（如 `cosyvoice:qiuku`，
+  本机要有 CosyVoice，路径可用 `HARU_COSY_VOICE_ROOT` 指定）。`scripts\start_backend.cmd` /
+  `scripts\start_chat.bat` 在检测到 MiniCPM5-1B 与 CosyVoice 时会自动用它，否则回退 Haru-4B；
+  设 `HARU_LAUNCH=4b` 可强制回退。
 - `llama` —— Haru-122B-A10B（GGUF），48~72 GB 量化包，步骤见 [docs/deploy-122b.md](docs/deploy-122b.md)
 - `vllm` —— realtime WebSocket 服务
 
