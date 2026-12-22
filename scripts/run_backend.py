@@ -54,7 +54,7 @@ DEFAULT_PY = _default_python()
 BANNER = [
     "=" * 60,
     "  Haru 桌宠 · 一键启动",
-    "  后端(Haru-4B / MiniCPM 文本大脑 + 离线 ASR 记忆链) + 3D 桌宠(小柚)",
+    "  后端(Haru-4B + 离线 ASR 记忆链) + 3D 桌宠(小柚)",
     "=" * 60,
     "",
 ]
@@ -187,7 +187,7 @@ def run_backend(args: argparse.Namespace, passthrough: list) -> int:
             _say("[backend] 第 %d 次启动，等 %d 秒再试……" % (attempt, wait))
             wait_for_gpu(timeout=45.0)
             time.sleep(wait)
-        _say("[backend] 起 Haru 后端（backend=%s，asr=%s）……" % (args.backend, args.asr))
+        _say("[backend] 起 Haru 后端（Haru-4B + 离线 ASR base）……")
         _say("[backend] 加载模型 + 开场预热，可能要一两分钟，别急着关窗口。")
         _say("[backend] 日志：%s" % args.log_file)
         _say("")

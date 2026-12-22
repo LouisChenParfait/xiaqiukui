@@ -429,12 +429,8 @@ BACKENDS = {
 def build_backend(kind: str = "torch", **kwargs) -> BaseBackend:
     """按名字建后端。"""
     kind = (kind or "torch").lower()
-    if kind == "minicpm":
-        # 文本大脑（MiniCPM5-1B）：延迟导入，没装 transformers 也不连累别的后端
-        from .minicpm_brain import MiniCPMBackend
-        return MiniCPMBackend(**kwargs)
     if kind not in BACKENDS:
-        raise ValueError(f"未知后端 {kind}，可选：{', '.join(BACKENDS)} / minicpm")
+        raise ValueError(f"未知后端 {kind}，可选：{', '.join(BACKENDS)}")
     return BACKENDS[kind](**kwargs)
 
 
@@ -448,9 +444,7 @@ def describe_backends() -> str:
         "        前提：pip install -e vendor/Haru/haru -e vendor/Haru/haru_llama\n"
         "              python -m haru_llama.build（需要 cmake + C++ 编译器 + CUDA）\n"
         "vllm  : vLLM-Omni realtime。4×80GB / B300 / B200 才跑得动 122B。\n"
-        "        注意 NVFP4 版要 Blackwell，4090 不行。\n"
-        "minicpm: MiniCPM5-1B 文本大脑（方案 B 瘦身）。纯文本指令模型，\n"
-        "        靠离线 ASR 听、靠 --tts-voice 出声；没有原生双工，权重只要 2GB。"
+        "        注意 NVFP4 版要 Blackwell，4090 不行。"
     )
 
 
